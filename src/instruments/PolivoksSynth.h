@@ -1,6 +1,7 @@
 #pragma once
 
-// Polivoks 1982 — YAWN-native duophonic Polivoks emulation.
+// Polivoks 1982 — YAWN-native duophonic Polivoks emulation with an optional
+// true-poly mode (2/4/8/16 complete voices).
 //
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 bokontep
@@ -39,6 +40,7 @@ public:
         kAAttack, kADecay, kASustain, kARelease, kALoop, kGateHold,
         kLfoShape, kLfoRate, kLfoToVca,
         kKeyTrack, kVelocity, kBendRange, kPedal,
+        kPoly, kPolyVoices,
         kNumParams
     };
 
@@ -85,6 +87,8 @@ private:
         float fAttack = 4.0f, fDecay = 300.0f, fSustain = 1.0f, fRelease = 4.0f;
         float aAttack = 4.0f, aDecay = 300.0f, aSustain = 1.0f, aRelease = 4.0f;
         bool fLoop = false, aLoop = false, gateHold = false;
+        bool poly = false;
+        int  polyVoices = 8;
         float glide = 0.0f, tune = 0.0f, keyTrack = 0.62f, velocityAmt = 0.0f;
         float volumeDb = -10.0f, pedal = 0.0f;
 
@@ -105,6 +109,12 @@ private:
     void triggerEnvelopes();
     void releaseEnvelopes();
     float renderSample();
+    float renderPolySample();
+    void updatePolyParams();
+    void polyNoteOn(int note, int velocity);
+    void polyNoteOff(int note);
+    void polyAllNotesOff();
+    void resetPolyState();
 
     float m_params[kNumParams] = {};
     int   m_program = 0;
@@ -119,6 +129,11 @@ private:
     plv::PolivoksEnvelope m_filtEnv, m_ampEnv;
     effects::Biquad m_dec1, m_dec2;
     plv::DcBlocker m_dc;
+
+    std::array<plv::PolyVoice, 16> m_polyVoices;
+    bool m_lastPoly = false;
+    int  m_lastPolyVoices = 8;
+    uint32_t m_polyAge = 0;
     plv::Xorshift32 m_noise{0x1234567u};
     plv::Xorshift32 m_filterSeed{0x9e3779b9u};
 

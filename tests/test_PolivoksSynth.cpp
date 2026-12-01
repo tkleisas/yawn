@@ -147,3 +147,41 @@ TEST(PolivoksSynth, DuophonicTwoNotesRender)
     for (float v : buffer) EXPECT_TRUE(std::isfinite(v));
 }
 
+TEST(PolivoksSynth, PolyDefaultsOffAtEightVoices)
+{
+    PolivoksSynth synth;
+    synth.init(kSampleRate, kBlockSize);
+    EXPECT_EQ((int)std::lround(synth.getParameter(PolivoksSynth::kPoly)), 0);
+    EXPECT_EQ((int)std::lround(synth.getParameter(PolivoksSynth::kPolyVoices)), 2);
+    EXPECT_TRUE(synth.parameterInfo(PolivoksSynth::kPoly).isBoolean);
+    EXPECT_EQ(synth.parameterInfo(PolivoksSynth::kPolyVoices).valueLabelCount, 4);
+}
+
+TEST(PolivoksSynth, PolyphonicFourNotesRender)
+{
+    PolivoksSynth synth;
+    synth.init(kSampleRate, kBlockSize);
+    synth.setParameter(PolivoksSynth::kPoly, 1.0f);
+    synth.setParameter(PolivoksSynth::kPolyVoices, 1.0f);   // 4 voices
+    synth.setParameter(PolivoksSynth::kVco1Level, 1.0f);
+    synth.setParameter(PolivoksSynth::kVco2Level, 0.0f);
+    synth.setParameter(PolivoksSynth::kCutoff, 1.0f);
+    synth.setParameter(PolivoksSynth::kResonance, 0.0f);
+
+    MidiBuffer midi;
+    midi.addMessage(MidiMessage::noteOn(0, 48, 90));
+    midi.addMessage(MidiMessage::noteOn(0, 55, 100));
+    midi.addMessage(MidiMessage::noteOn(0, 60, 110));
+    midi.addMessage(MidiMessage::noteOn(0, 67, 120));
+
+    float buffer[kBlockSize * kChannels] = {};
+    synth.process(buffer, kBlockSize, kChannels, midi);
+    EXPECT_GT(rms(buffer, kBlockSize * kChannels), 0.001f);
+    for (float v : buffer) EXPECT_TRUE(std::isfinite(v));
+
+    // Releasing one of the four must not silence the remaining voices.
+    auto off = noteOff(55);
+    std::memset(buffer, 0, sizeof(buffer));
+    synth.process(buffer, kBlockSize, kChannels, off);
+    EXPECT_GT(rms(buffer, kBlockSize * kChannels), 0.0005f);
+}

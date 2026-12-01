@@ -61,6 +61,8 @@ public:
         int   lfoShape = 0;
         float lfoRate = 5.0f, lfoVca = 0.0f;
         int   voiceMode = 1;
+        bool  poly = false;
+        int   polyVoices = 8;
         const char* programName = "";
     };
 
@@ -306,8 +308,13 @@ inline void PolivoksDisplayWidget::render(UIContext& ctx)
     const Color bright{230, 216, 190, 255};
 
     text(ctx, r, "POLIVOKS 1982", b.x + 6, b.y + 2, 12.0f, amber);
-    const char* voice = m_state.voiceMode == 0 ? "1 VOICE" : "2 VOICE";
-    text(ctx, r, voice, b.x + 130, b.y + 4, 8.5f, dim);
+    char voiceBuf[16];
+    if (m_state.poly)
+        std::snprintf(voiceBuf, sizeof(voiceBuf), "POLY %d", m_state.polyVoices);
+    else
+        std::snprintf(voiceBuf, sizeof(voiceBuf), "%d VOICE",
+                      m_state.voiceMode == 0 ? 1 : 2);
+    text(ctx, r, voiceBuf, b.x + 130, b.y + 4, 8.5f, dim);
     if (m_state.programName && *m_state.programName)
     {
         const float tw = textW(ctx, m_state.programName, 8.5f);
@@ -530,6 +537,8 @@ public:
         s.lfoRate = P::lfoNormToHz(g(P::kLfoRate));
         s.lfoVca = g(P::kLfoToVca);
         s.voiceMode = gi(P::kVoiceMode);
+        s.poly = g(P::kPoly) >= 0.5f;
+        s.polyVoices = 2 << gi(P::kPolyVoices);
         s.programName = P::programName(gi(P::kProgram));
         m_display.setState(s);
     }
@@ -837,7 +846,8 @@ private:
             { "AMP",       { P::kAAttack, P::kADecay, P::kASustain,
                              P::kARelease, P::kALoop, P::kGateHold } },
             { "LFO",       { P::kLfoShape, P::kLfoRate, P::kLfoToVca } },
-            { "MORE",      { P::kKeyTrack, P::kVelocity, P::kBendRange, P::kPedal } },
+            { "MORE",      { P::kKeyTrack, P::kVelocity, P::kBendRange, P::kPedal,
+                             P::kPoly, P::kPolyVoices } },
         };
     }
 

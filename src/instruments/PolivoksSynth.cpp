@@ -28,6 +28,7 @@ const char* const kOctLabels[]  = { "32'", "16'", "8'", "4'", "2'" };
 const char* const kFilterLabels[] = { "LP", "BP" };
 const char* const kVoiceLabels[] = { "1 Voice", "2 Voice" };
 const char* const kLfoLabels[] = { "Triangle", "Square", "S&H", "Noise" };
+const char* const kPolyVoiceLabels[] = { "2", "4", "8", "16" };
 const char* const kProgramNames[] = {
     "Factory Test", "Monster Bass", "Scream", "Duo Lead",
     "Trill Chord", "Looping Wobble", "Steam Train", "FM Growl"
@@ -195,6 +196,9 @@ const InstrumentParameterInfo& PolivoksSynth::parameterInfo(int index) const
         { "Bend Range",    0, 12, 0, "", false, false, WidgetHint::StepSelector,
           kBendLabels, 13, nullptr },
         { "Pedal",         0, 1, 0, "%", false },
+        { "Poly",          0, 1, 0, "", true, false, WidgetHint::Toggle },
+        { "Voices",        0, 3, 2, "", false, false, WidgetHint::StepSelector,
+          kPolyVoiceLabels, 4, nullptr },
     };
     return p[std::clamp(index, 0, kNumParams - 1)];
 }
@@ -376,6 +380,9 @@ void PolivoksSynth::prepareDsp(double sampleRate)
     m_ampEnv.prepare(m_osr);
     m_dc.prepare(m_baseSr);
 
+    for (int i = 0; i < (int)m_polyVoices.size(); ++i)
+        m_polyVoices[(size_t)i].prepare(m_osr, 0x1234567u + (uint32_t)i * 0x9e3779b9u);
+
     m_dec1.compute(effects::Biquad::Type::LowPass, m_osr, 19000.0, 0.0, 0.5411961);
     m_dec2.compute(effects::Biquad::Type::LowPass, m_osr, 19000.0, 0.0, 1.3065630);
 
@@ -398,6 +405,10 @@ void PolivoksSynth::reset()
     m_noise.reseed(0x1234567u);
     m_filterSeed.reseed(0x9e3779b9u);
 
+    for (auto& v : m_polyVoices)
+        v.reset();
+    m_polyAge = 0;
+
     std::memset(m_held, 0, sizeof(m_held));
     m_heldCount = 0;
     m_lastHigh = m_lastLow = 60;
@@ -417,6 +428,8 @@ void PolivoksSynth::reset()
 
     m_lastGateHold = m_params[kGateHold] >= 0.5f;
     m_lastVoiceMode = static_cast<int>(std::lround(m_params[kVoiceMode]));
+    m_lastPoly = m_params[kPoly] >= 0.5f;
+    m_lastPolyVoices = 2 << static_cast<int>(std::lround(m_params[kPolyVoices]));
 }
 
 // ── Settings ─────────────────────────────────────────────────────────
@@ -461,6 +474,8 @@ void PolivoksSynth::syncSettings()
     m_settings.aLoop = p(kALoop) >= 0.5f;
 
     m_settings.gateHold = p(kGateHold) >= 0.5f;
+    m_settings.poly = p(kPoly) >= 0.5f;
+    m_settings.polyVoices = 2 << i(kPolyVoices);
     m_settings.glide = glideNormToMs(p(kGlide));
     m_settings.tune = p(kTune);
     m_settings.keyTrack = p(kKeyTrack);
@@ -522,6 +537,125 @@ void PolivoksSynth::applySettings()
         m_lastVoiceMode = m_settings.voiceMode;
         updateTargets();
     }
+
+    if (m_settings.poly != m_lastPoly || m_settings.polyVoices != m_lastPolyVoices)
+    {
+        m_lastPoly = m_settings.poly;
+        m_lastPolyVoices = m_settings.polyVoices;
+        resetPolyState();
+        std::memset(m_held, 0, sizeof(m_held));
+        m_heldCount = 0;
+        m_gate = false;
+        releaseEnvelopes();
+    }
+
+    updatePolyParams();
+}
+
+void PolivoksSynth::updatePolyParams()
+{
+    plv::PolyVoiceParams pp;
+    pp.vco1Wave = m_settings.vco1Wave;
+    pp.vco2Wave = m_settings.vco2Wave;
+    pp.filterMode = m_settings.filterMode;
+    pp.vco1OctSemi = m_settings.vco1OctSemi;
+    pp.vco2OctSemi = m_settings.vco2OctSemi;
+    pp.vco2Detune = m_settings.vco2Detune;
+    pp.vco1Level = m_settings.vco1Level;
+    pp.vco2Level = m_settings.vco2Level;
+    pp.noiseLevel = m_settings.noiseLevel;
+    pp.xmodOct = m_settings.xmodOct;
+    pp.cutoffOctBase = m_settings.cutoffOctBase;
+    pp.keyTrack = m_settings.keyTrack;
+    pp.envAmountOct = m_settings.envAmountOct;
+    pp.lfoVcfOct = m_settings.lfoVcfOct;
+    pp.lfoVco1Semis = m_settings.lfoVco1Semis;
+    pp.lfoVco2Semis = m_settings.lfoVco2Semis;
+    pp.lfoToVca = m_settings.lfoToVca;
+    pp.resonance = m_settings.resonance;
+    pp.tune = m_settings.tune;
+    pp.pedal = m_settings.pedal;
+    pp.fAttack = m_settings.fAttack;
+    pp.fDecay = m_settings.fDecay;
+    pp.fSustain = m_settings.fSustain;
+    pp.fRelease = m_settings.fRelease;
+    pp.fLoop = m_settings.fLoop;
+    pp.aAttack = m_settings.aAttack;
+    pp.aDecay = m_settings.aDecay;
+    pp.aSustain = m_settings.aSustain;
+    pp.aRelease = m_settings.aRelease;
+    pp.aLoop = m_settings.aLoop;
+    pp.glideCoeff = m_glideCoeff;
+    pp.cutoffCoeff = m_cutoffCoeff;
+    pp.velocityAmt = m_settings.velocityAmt;
+
+    for (auto& v : m_polyVoices)
+        v.setParams(pp);
+}
+
+void PolivoksSynth::resetPolyState()
+{
+    for (auto& v : m_polyVoices)
+        v.reset();
+    m_polyAge = 0;
+}
+
+void PolivoksSynth::polyNoteOn(int note, int velocity)
+{
+    const int limit = std::clamp(m_settings.polyVoices, 2, (int)m_polyVoices.size());
+    plv::PolyVoice* target = nullptr;
+
+    for (int i = 0; i < limit; ++i)
+        if (m_polyVoices[(size_t)i].isHeld() && m_polyVoices[(size_t)i].note() == note)
+        {
+            target = &m_polyVoices[(size_t)i];
+            break;
+        }
+
+    if (target == nullptr)
+        for (int i = 0; i < limit; ++i)
+            if (!m_polyVoices[(size_t)i].isActive())
+            {
+                target = &m_polyVoices[(size_t)i];
+                break;
+            }
+
+    if (target == nullptr)
+        for (int i = 0; i < limit; ++i)
+            if (!m_polyVoices[(size_t)i].isHeld())
+            {
+                target = &m_polyVoices[(size_t)i];
+                break;
+            }
+
+    if (target == nullptr)
+    {
+        uint32_t oldest = UINT32_MAX;
+        for (int i = 0; i < limit; ++i)
+            if (m_polyVoices[(size_t)i].age() < oldest)
+            {
+                oldest = m_polyVoices[(size_t)i].age();
+                target = &m_polyVoices[(size_t)i];
+            }
+    }
+
+    if (target == nullptr) return;
+    const bool glideFromCurrent = target->isActive() && m_settings.glide > 0.5f;
+    target->noteOn(note, velocity, glideFromCurrent);
+    target->setAge(++m_polyAge);
+}
+
+void PolivoksSynth::polyNoteOff(int note)
+{
+    for (auto& v : m_polyVoices)
+        if (v.isHeld() && v.note() == note)
+            v.noteOff();
+}
+
+void PolivoksSynth::polyAllNotesOff()
+{
+    for (auto& v : m_polyVoices)
+        v.noteOff();
 }
 
 // ── Notes ────────────────────────────────────────────────────────────
@@ -562,6 +696,36 @@ void PolivoksSynth::releaseEnvelopes() { m_filtEnv.gateOff(); m_ampEnv.gateOff()
 
 void PolivoksSynth::handleMidi(const midi::MidiMessage& msg)
 {
+    if (msg.type == midi::MidiMessage::Type::PitchBend)
+    {
+        m_bendTarget = midi::Convert::pb32toFloat(msg.value)
+                     * static_cast<float>(m_settings.bendRange);
+        return;
+    }
+
+    if (m_settings.poly)
+    {
+        switch (msg.type)
+        {
+            case midi::MidiMessage::Type::NoteOn:
+                polyNoteOn(static_cast<int>(msg.note),
+                           std::clamp(static_cast<int>(std::lround(
+                                          static_cast<float>(msg.velocity) *
+                                          (127.0f / 65535.0f))), 1, 127));
+                break;
+            case midi::MidiMessage::Type::NoteOff:
+                polyNoteOff(static_cast<int>(msg.note));
+                break;
+            case midi::MidiMessage::Type::ControlChange:
+                if (msg.ccNumber == 123 || msg.ccNumber == 120)
+                    polyAllNotesOff();
+                break;
+            default:
+                break;
+        }
+        return;
+    }
+
     switch (msg.type)
     {
         case midi::MidiMessage::Type::NoteOn:
@@ -598,10 +762,6 @@ void PolivoksSynth::handleMidi(const midi::MidiMessage& msg)
                 releaseEnvelopes();
             }
             break;
-        case midi::MidiMessage::Type::PitchBend:
-            m_bendTarget = midi::Convert::pb32toFloat(msg.value)
-                         * static_cast<float>(m_settings.bendRange);
-            break;
         default:
             break;
     }
@@ -613,11 +773,11 @@ void PolivoksSynth::process(float* buffer, int numFrames, int numChannels,
 {
     if (!buffer || numFrames <= 0 || numChannels <= 0 || m_osr <= 0.0f) return;
 
-    for (int i = 0; i < midi.count(); ++i)
-        handleMidi(midi[i]);
-
     syncSettings();
     applySettings();
+
+    for (int i = 0; i < midi.count(); ++i)
+        handleMidi(midi[i]);
 
     for (int i = 0; i < numFrames; ++i)
     {
@@ -630,6 +790,9 @@ void PolivoksSynth::process(float* buffer, int numFrames, int numChannels,
 
 float PolivoksSynth::renderSample()
 {
+    if (m_settings.poly)
+        return renderPolySample();
+
     float decimated = 0.0f;
 
     for (int k = 0; k < plv::kOversample; ++k)
@@ -690,6 +853,24 @@ float PolivoksSynth::renderSample()
         decimated = m_dec2.process(m_dec1.process(vca));
     }
 
+    float y = m_dc.process(decimated);
+    m_vol += m_volCoeff * (m_volTarget - m_vol);
+    y *= m_vol;
+    return plv::flushDenormal(plv::softClip(y));
+}
+
+float PolivoksSynth::renderPolySample()
+{
+    float lfoSigned = 0.0f, lfoUnipolar = 0.0f;
+    m_lfo.process(lfoSigned, lfoUnipolar);
+    m_bend += m_bendCoeff * (m_bendTarget - m_bend);
+
+    float mixed = 0.0f;
+    const int limit = std::clamp(m_settings.polyVoices, 2, (int)m_polyVoices.size());
+    for (int i = 0; i < limit; ++i)
+        mixed += m_polyVoices[(size_t)i].render(lfoSigned, lfoUnipolar, m_bend);
+
+    const float decimated = m_dec2.process(m_dec1.process(mixed));
     float y = m_dc.process(decimated);
     m_vol += m_volCoeff * (m_volTarget - m_vol);
     y *= m_vol;

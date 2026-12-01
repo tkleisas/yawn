@@ -473,6 +473,196 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// True-polyphonic voice: one complete VCO pair + filter + both envelopes per
+// note. The original Polivoks is duophonic, so this is deliberately an extra
+// mode; the 1-voice and 2-voice paths remain the hardware-faithful ones.
+// ---------------------------------------------------------------------------
+struct PolyVoiceParams
+{
+    int   vco1Wave = 1, vco2Wave = 1, filterMode = 0;
+    float vco1OctSemi = 0.0f, vco2OctSemi = 0.0f, vco2Detune = 0.0f;
+    float vco1Level = 0.5f, vco2Level = 0.0f, noiseLevel = 0.0f;
+    float xmodOct = 0.0f;
+    float cutoffOctBase = 4.9068906f, keyTrack = 0.62f;
+    float envAmountOct = 0.0f, lfoVcfOct = 0.0f;
+    float lfoVco1Semis = 0.0f, lfoVco2Semis = 0.0f;
+    float lfoToVca = 0.0f;
+    float resonance = 0.0f, tune = 0.0f, pedal = 0.0f;
+    float fAttack = 4.0f, fDecay = 300.0f, fSustain = 1.0f, fRelease = 4.0f;
+    float aAttack = 4.0f, aDecay = 300.0f, aSustain = 1.0f, aRelease = 4.0f;
+    bool  fLoop = false, aLoop = false;
+    float glideCoeff = 1.0f, cutoffCoeff = 0.006f, velocityAmt = 0.0f;
+};
+
+class PolyVoice
+{
+public:
+    void prepare(float oversampledRate, uint32_t seed)
+    {
+        seed_ = seed;
+        vco1_.prepare(oversampledRate);
+        vco2_.prepare(oversampledRate);
+        filter_.prepare(oversampledRate);
+        filtEnv_.prepare(oversampledRate);
+        ampEnv_.prepare(oversampledRate);
+        reseed();
+        reset();
+    }
+
+    void setSeed(uint32_t seed)
+    {
+        seed_ = seed;
+        reseed();
+    }
+
+    void reset()
+    {
+        vco1_.reset(0.0f);
+        vco2_.reset(0.37f);
+        filter_.reset();
+        filtEnv_.reset();
+        ampEnv_.reset();
+        noise_.reseed(seed_);
+        filterSeed_.reseed(seed_ ^ 0x9e3779b9u);
+        active_ = false;
+        gate_ = false;
+        hasPlayed_ = false;
+        targetNote_ = 60;
+        note_ = 60.0f;
+        velGain_ = 1.0f;
+        ctrl_ = 0;
+        age_ = 0;
+        if (hasParams_)
+            cutoffSmoothed_ = 100.0f * fastExp2(params_.cutoffOctBase);
+    }
+
+    void setParams(const PolyVoiceParams& p)
+    {
+        params_ = p;
+        hasParams_ = true;
+        vco1_.setWave(p.vco1Wave);
+        vco2_.setWave(p.vco2Wave);
+        filter_.setMode((float)p.filterMode);
+        filtEnv_.set(p.fAttack, p.fDecay, p.fSustain, p.fRelease, p.fLoop);
+        ampEnv_.set(p.aAttack, p.aDecay, p.aSustain, p.aRelease, p.aLoop);
+        if (!active_)
+            cutoffSmoothed_ = 100.0f * fastExp2(p.cutoffOctBase);
+    }
+
+    void noteOn(int midiNote, int velocity, bool glideFromCurrent)
+    {
+        targetNote_ = midiNote;
+        if (!glideFromCurrent || !hasPlayed_)
+            note_ = (float)midiNote;
+
+        const float vel = clamp((float)velocity, 1.0f, 127.0f) * (1.0f / 127.0f);
+        velGain_ = clamp(1.0f + (vel - 1.0f) * params_.velocityAmt, 0.0f, 1.0f);
+        hasPlayed_ = true;
+        active_ = true;
+        gate_ = true;
+        ctrl_ = 0;
+        filtEnv_.gateOn();
+        ampEnv_.gateOn();
+    }
+
+    void noteOff()
+    {
+        gate_ = false;
+        filtEnv_.gateOff();
+        ampEnv_.gateOff();
+    }
+
+    bool isActive() const { return active_; }
+    bool isHeld() const { return gate_; }
+    int  note() const { return targetNote_; }
+    uint32_t age() const { return age_; }
+    void setAge(uint32_t age) { age_ = age; }
+
+    float render(float lfoSigned, float lfoUnipolar, float bendSemis)
+    {
+        if (!active_)
+            return 0.0f;
+
+        const float fenv = filtEnv_.process();
+        const float aenv = ampEnv_.process();
+
+        note_ += params_.glideCoeff * ((float)targetNote_ - note_);
+
+        if (ctrl_ == 0)
+        {
+            const float pitch1 = note_ + bendSemis + params_.tune
+                               + params_.vco1OctSemi + lfoSigned * params_.lfoVco1Semis;
+            const float pitch2 = note_ + bendSemis + params_.tune
+                               + params_.vco2OctSemi + params_.vco2Detune
+                               + lfoSigned * params_.lfoVco2Semis;
+            vco1BaseHz_ = midiToHzFast(pitch1);
+            vco2BaseHz_ = midiToHzFast(pitch2);
+
+            const float keyOct = params_.keyTrack * (note_ - 60.0f) * (1.0f / 12.0f);
+            const float modOct = keyOct + params_.envAmountOct * fenv
+                               + params_.lfoVcfOct * lfoSigned
+                               + params_.pedal * 5.0f;
+            const float cutoffHz = clamp(100.0f * fastExp2(params_.cutoffOctBase + modOct),
+                                         20.0f, 18000.0f);
+            cutoffSmoothed_ += params_.cutoffCoeff * (cutoffHz - cutoffSmoothed_);
+            filter_.set(cutoffSmoothed_, params_.resonance);
+        }
+        ctrl_++;
+        if (ctrl_ >= 16) ctrl_ = 0;
+
+        vco2_.setFrequency(vco2BaseHz_);
+        const float v2 = vco2_.process();
+
+        float f1 = vco1BaseHz_;
+        if (params_.xmodOct > 0.0f)
+            f1 *= fastExp2(params_.xmodOct * v2);
+        vco1_.setFrequency(f1);
+        const float v1 = vco1_.process();
+
+        float mix = v1 * params_.vco1Level
+                  + v2 * params_.vco2Level
+                  + noise_.nextBipolar() * params_.noiseLevel;
+        mix += filterSeed_.nextBipolar() * 2.0e-5f;
+
+        const float filtered = filter_.process(mix);
+        const float lfoGain = 1.0f - params_.lfoToVca * (1.0f - lfoUnipolar);
+        float vca = filtered * (aenv * lfoGain * velGain_);
+        vca = softClip(vca * 1.1f);
+
+        if (!gate_ && ampEnv_.isIdle())
+            active_ = false;
+
+        return vca;
+    }
+
+private:
+    void reseed()
+    {
+        noise_.reseed(seed_);
+        filterSeed_.reseed(seed_ ^ 0x9e3779b9u);
+    }
+
+    PolyVoiceParams params_;
+    PolivoksVco vco1_, vco2_;
+    PolivoksFilter filter_;
+    PolivoksEnvelope filtEnv_, ampEnv_;
+    Xorshift32 noise_{0x1234567u};
+    Xorshift32 filterSeed_{0x9e3779b9u};
+    uint32_t seed_ = 0x1234567u;
+    bool hasParams_ = false;
+    bool active_ = false;
+    bool gate_ = false;
+    bool hasPlayed_ = false;
+    int targetNote_ = 60;
+    float note_ = 60.0f;
+    float vco1BaseHz_ = 261.6256f, vco2BaseHz_ = 261.6256f;
+    float cutoffSmoothed_ = 3000.0f;
+    float velGain_ = 1.0f;
+    int ctrl_ = 0;
+    uint32_t age_ = 0;
+};
+
+// ---------------------------------------------------------------------------
 // Output-stage 10 Hz AC coupling.
 // ---------------------------------------------------------------------------
 class DcBlocker
