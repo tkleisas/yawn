@@ -480,7 +480,10 @@ The full shader-authoring guide is [visual.md](visual.md).
   Overdub mode layers takes. Multi-channel interfaces capture all selected channels.
 - **MIDI** — arm a MIDI track, play a hardware keyboard (or the virtual one).
 - **Count-in** — Preferences → Metronome (0/1/2/4 bars).
-- **Record quantize** — Preferences → Defaults (None / Beat / Bar).
+- **Record quantize** — per-track right-click → Record Quantize (None / Beat / Bar),
+  with the initial value from Preferences → Defaults. The take punches in on the
+  next grid boundary (or immediately for None), whether the transport is already
+  rolling or starts from the current position after the count-in.
 - **Arrangement recording** — the **ARR** transport button (§6.5).
 
 ---

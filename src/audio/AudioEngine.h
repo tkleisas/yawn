@@ -272,6 +272,7 @@ public:
             m_trackArmed[i]       = m_trackArmed[i + 1];
             m_trackMonitorMode[i] = m_trackMonitorMode[i + 1];
             m_trackType[i]        = m_trackType[i + 1];
+            m_trackRecordQuantize[i] = m_trackRecordQuantize[i + 1];
             m_trackAudioInputCh[i]= m_trackAudioInputCh[i + 1];
             m_trackMono[i]        = m_trackMono[i + 1];
             m_trackMidiOutPort[i] = m_trackMidiOutPort[i + 1];
@@ -288,9 +289,11 @@ public:
                 dst.recording           = src.recording;
                 dst.pendingStart        = src.pendingStart;
                 dst.usedCountIn         = src.usedCountIn;
+                dst.startAfterCountIn   = src.startAfterCountIn;
                 dst.targetScene         = src.targetScene;
                 dst.overdub             = src.overdub;
                 dst.recordStartBeat     = src.recordStartBeat;
+                dst.startTargetBeat     = src.startTargetBeat;
                 dst.pendingStopQuantize = src.pendingStopQuantize;
                 dst.targetLengthBars    = src.targetLengthBars;
                 dst.pendingNotes        = std::move(src.pendingNotes);
@@ -333,6 +336,7 @@ public:
         m_trackArmed[last] = false;
         m_trackMonitorMode[last] = 0;
         m_trackType[last] = 0;
+        m_trackRecordQuantize[last] = QuantizeMode::None;
         m_trackAudioInputCh[last] = 0;
         m_trackMono[last] = false;
         m_trackMidiOutPort[last] = 0;
@@ -586,8 +590,8 @@ public:
         // produce stale-by-one-block values, not crashes. The buffer
         // pointer stays valid as long as `active` is true.
         if (!ars.recording) return {};
-        // Beats captured so far (0 during count-in, when recordStartBeat
-        // isn't meaningful yet) — drives the live recorded-bar readout.
+        // Beats captured so far (0 while the take is pending on the
+        // count-in / record grid) — drives the live recorded-bar readout.
         double rel = ars.pendingStart
                    ? 0.0
                    : std::max(0.0, m_transport.positionInBeats() -
@@ -618,7 +622,7 @@ public:
         int                 noteCount      = 0;
         double              currentBeatRel = 0.0;  // playhead, beats from start
         double              lengthBeats    = 0.0;  // x-axis length (>0 while active)
-        bool                pendingStart   = false; // true during count-in
+        bool                pendingStart   = false; // count-in / record grid wait
     };
     LiveMidiRecording liveMidiRecording(int track) const;
 
@@ -667,6 +671,15 @@ private:
     void emitMeterUpdates();
     void maybeStopTransportRecording();
     void checkPendingRecordStops(int bufferSize);
+    // Resolve count-in / record-quantize waits before the capture stage.
+    // A pending take only starts on the exact grid beat it was armed
+    // for; keeping this out of checkPendingRecordStops() means fixed-
+    // length auto-stop never counts the pre-roll.
+    void resolvePendingRecordStarts(int bufferSize);
+    void startMidiRecord(int trackIndex, int sceneIndex, bool overdub,
+                         int recordLengthBars, QuantizeMode quantize);
+    void startAudioRecord(int trackIndex, int sceneIndex, bool overdub,
+                          int recordLengthBars, QuantizeMode quantize);
     void finalizeMidiRecord(int trackIndex);
     void finalizeAudioRecord(int trackIndex);
 
@@ -793,6 +806,11 @@ private:
     bool m_clipAutoRecordDisabled[kMaxTracks] = {};
     uint8_t m_trackMonitorMode[kMaxTracks] = {}; // 0=Auto, 1=In, 2=Off
     uint8_t m_trackType[kMaxTracks] = {};         // 0=Audio, 1=Midi
+    // Mirrors Track::recordQuantize for the bare TransportRecordMsg
+    // path (MIDI mapping / Lua set_recording), which starts armed
+    // tracks without an explicit Start*RecordMsg. UI paths pass the
+    // mode in the start message itself.
+    QuantizeMode m_trackRecordQuantize[kMaxTracks] = {};
     int m_trackAudioInputCh[kMaxTracks] = {};     // 0=none, 1=In1, 2=In2, 3=In1+2...
     bool m_trackMono[kMaxTracks] = {};
     int m_trackMidiOutPort[kMaxTracks] = {};       // -1=none
@@ -804,11 +822,13 @@ private:
     // MIDI recording state per track
     struct TrackRecordState {
         bool recording = false;
-        bool pendingStart = false;  // waiting for count-in to finish
+        bool pendingStart = false;  // waiting for count-in or quantize grid
         bool usedCountIn = false;   // true if count-in was applied
+        bool startAfterCountIn = false; // resolve at first non-count-in block
         int targetScene = -1;
         bool overdub = true;
         double recordStartBeat = 0.0;
+        double startTargetBeat = 0.0;    // grid beat a pending take waits for
         QuantizeMode pendingStopQuantize = QuantizeMode::None;
         int targetLengthBars = 0;  // 0 = unlimited
 
@@ -841,9 +861,11 @@ private:
             recording = false;
             pendingStart = false;
             usedCountIn = false;
+            startAfterCountIn = false;
             targetScene = -1;
             overdub = true;
             recordStartBeat = 0.0;
+            startTargetBeat = 0.0;
             pendingStopQuantize = QuantizeMode::None;
             targetLengthBars = 0;
             pendingNotes.clear();
@@ -860,8 +882,9 @@ private:
     // Audio recording state per track
     struct AudioRecordState {
         bool recording = false;
-        bool pendingStart = false;  // waiting for count-in to finish
+        bool pendingStart = false;  // waiting for count-in or quantize grid
         bool usedCountIn = false;   // true if count-in was applied
+        bool startAfterCountIn = false; // resolve at first non-count-in block
         int targetScene = -1;
         int64_t recordedFrames = 0;
         int64_t maxFrames = 0;
@@ -871,17 +894,20 @@ private:
         QuantizeMode pendingStopQuantize = QuantizeMode::None;
         int targetLengthBars = 0;  // 0 = unlimited
         double recordStartBeat = 0.0;
+        double startTargetBeat = 0.0;
 
         void reset() {
             recording = false;
             pendingStart = false;
             usedCountIn = false;
+            startAfterCountIn = false;
             targetScene = -1;
             recordedFrames = 0;
             overdub = false;
             pendingStopQuantize = QuantizeMode::None;
             targetLengthBars = 0;
             recordStartBeat = 0.0;
+            startTargetBeat = 0.0;
         }
     };
     AudioRecordState m_audioRecordStates[kMaxTracks];

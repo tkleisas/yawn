@@ -448,27 +448,32 @@ void App::showTrackContextMenu(int trackIndex, float mx, float my) {
     // Record quantize submenu
     auto curRQ = track.recordQuantize;
     std::vector<MenuEntry> rqItems;
-    rqItems.push_back(itemEn("None", [this, trackIndex, curRQ]() {
-        m_project.track(trackIndex).recordQuantize = audio::QuantizeMode::None;
+    auto setRecordQuantize = [this, trackIndex](audio::QuantizeMode q) {
+        m_project.track(trackIndex).recordQuantize = q;
+        m_audioEngine.sendCommand(
+            audio::SetTrackRecordQuantizeMsg{trackIndex, q});
+    };
+    rqItems.push_back(itemEn("None", [this, curRQ, setRecordQuantize]() {
+        setRecordQuantize(audio::QuantizeMode::None);
         m_undoManager.push({"Change Record Quantize",
-            [this, trackIndex, curRQ]{ m_project.track(trackIndex).recordQuantize = curRQ; },
-            [this, trackIndex]{ m_project.track(trackIndex).recordQuantize = audio::QuantizeMode::None; },
+            [curRQ, setRecordQuantize]{ setRecordQuantize(curRQ); },
+            [setRecordQuantize]{ setRecordQuantize(audio::QuantizeMode::None); },
             ""});
         markDirty();
     }, curRQ != audio::QuantizeMode::None));
-    rqItems.push_back(itemEn("Beat", [this, trackIndex, curRQ]() {
-        m_project.track(trackIndex).recordQuantize = audio::QuantizeMode::NextBeat;
+    rqItems.push_back(itemEn("Beat", [this, curRQ, setRecordQuantize]() {
+        setRecordQuantize(audio::QuantizeMode::NextBeat);
         m_undoManager.push({"Change Record Quantize",
-            [this, trackIndex, curRQ]{ m_project.track(trackIndex).recordQuantize = curRQ; },
-            [this, trackIndex]{ m_project.track(trackIndex).recordQuantize = audio::QuantizeMode::NextBeat; },
+            [curRQ, setRecordQuantize]{ setRecordQuantize(curRQ); },
+            [setRecordQuantize]{ setRecordQuantize(audio::QuantizeMode::NextBeat); },
             ""});
         markDirty();
     }, curRQ != audio::QuantizeMode::NextBeat));
-    rqItems.push_back(itemEn("Bar", [this, trackIndex, curRQ]() {
-        m_project.track(trackIndex).recordQuantize = audio::QuantizeMode::NextBar;
+    rqItems.push_back(itemEn("Bar", [this, curRQ, setRecordQuantize]() {
+        setRecordQuantize(audio::QuantizeMode::NextBar);
         m_undoManager.push({"Change Record Quantize",
-            [this, trackIndex, curRQ]{ m_project.track(trackIndex).recordQuantize = curRQ; },
-            [this, trackIndex]{ m_project.track(trackIndex).recordQuantize = audio::QuantizeMode::NextBar; },
+            [curRQ, setRecordQuantize]{ setRecordQuantize(curRQ); },
+            [setRecordQuantize]{ setRecordQuantize(audio::QuantizeMode::NextBar); },
             ""});
         markDirty();
     }, curRQ != audio::QuantizeMode::NextBar));

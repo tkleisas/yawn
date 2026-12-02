@@ -64,6 +64,33 @@
 namespace yawn {
 namespace audio {
 
+namespace {
+// Next beat the transport will cross on the record-start grid. A
+// position already sitting on the boundary resolves to itself so a
+// punch-in at bar 1 doesn't wait a whole bar; floating-point dust from
+// sample→beat conversion is absorbed by kEps.
+double nextRecordGridBeat(double beat, QuantizeMode quantize, int beatsPerBar) {
+    if (quantize == QuantizeMode::None) return beat;
+    const double grid = (quantize == QuantizeMode::NextBar)
+        ? static_cast<double>(std::max(1, beatsPerBar))
+        : 1.0;
+    // Snap to the boundary we're already on when the transport is on
+    // it (float dust from sample→beat conversion) or only a hair past
+    // it (UI/audio-callback latency). Without the late-snap window, a
+    // Record press on the downbeat that reaches the audio thread a few
+    // ms after the boundary would wait a whole bar — perceived as the
+    // first bar being skipped. Using ceil(beat/grid) with a positive
+    // epsilon would turn beat 0 into beat 4 in 4/4 for the same reason.
+    constexpr double kLateSnap = 1.0 / 16.0;   // beats after a boundary
+    const double q = beat / grid;
+    const double floorQ = std::floor(q);
+    const double pastBoundaryBeats = (q - floorQ) * grid;
+    if (pastBoundaryBeats <= kLateSnap)
+        return floorQ * grid;
+    return (floorQ + 1.0) * grid;
+}
+} // namespace
+
 AudioEngine::AudioEngine()
     : m_mixer(&m_retireList) {
     m_retireList.setHeartbeat(&m_rtSeq);
@@ -982,14 +1009,33 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
         }
     }
 
+    // Count-in / record-grid waits resolve BEFORE capture so a punch-in
+    // that lands mid-block starts at the exact beat, not at the next
+    // callback boundary.
+    resolvePendingRecordStarts(nf);
+
     // Capture audio for recording from hardware input
     // (resample recording happens later, after track buffers are fully rendered)
     if (m_transport.isRecording() && !m_transport.isCountingIn() && input && m_hasInputDevice) {
+        const double blockStartBeat = m_transport.positionInBeats();
+        const double spb = m_transport.samplesPerBeat();
         for (int t = 0; t < kMaxTracks; ++t) {
             if (m_trackType[t] != 0) continue;
             if (m_trackResampleSource[t] >= 0) continue; // handled after rendering
             auto& ars = m_audioRecordStates[t];
-            if (!ars.recording || !m_trackArmed[t]) continue;
+            if (!ars.recording || ars.pendingStart || !m_trackArmed[t]) continue;
+
+            // When the take starts on a grid beat inside this block,
+            // drop the leading frames that belong to the pre-roll so
+            // sample 0 of the take is the punch-in point.
+            int64_t startOffset = 0;
+            if (spb > 0.0) {
+                const double rel = ars.recordStartBeat - blockStartBeat;
+                if (rel > 0.0)
+                    startOffset = std::min<int64_t>(
+                        nf, static_cast<int64_t>(std::llround(rel * spb)));
+            }
+            if (startOffset >= nf) continue;
 
             int64_t remaining = ars.maxFrames - ars.recordedFrames;
             if (remaining <= 0) {
@@ -1001,14 +1047,14 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
                 finalizeAudioRecord(t);
                 continue;
             }
-            int64_t framesToCopy = std::min(static_cast<int64_t>(nf), remaining);
+            int64_t framesToCopy = std::min(nf - startOffset, remaining);
 
             // Deinterleave input into non-interleaved record buffer
             for (int ch = 0; ch < ars.channels; ++ch) {
                 int srcCh = (ch < inCh) ? ch : (inCh - 1);
                 float* dst = ars.buffer.data() + ch * ars.maxFrames + ars.recordedFrames;
                 for (int64_t f = 0; f < framesToCopy; ++f) {
-                    dst[f] = input[f * inCh + srcCh];
+                    dst[f] = input[(f + startOffset) * inCh + srcCh];
                 }
             }
             ars.recordedFrames += framesToCopy;
@@ -1102,7 +1148,7 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
     if (m_transport.isRecording() && !m_transport.isCountingIn()) {
         for (int t = 0; t < kMaxTracks; ++t) {
             if (m_trackType[t] != 1 || !m_trackRecordStates[t].recording
-                || !m_trackArmed[t])
+                || m_trackRecordStates[t].pendingStart || !m_trackArmed[t])
                 continue;
             auto& rs = m_trackRecordStates[t];
             double currentBeat = m_transport.positionInBeats();
@@ -1113,7 +1159,11 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
                     (static_cast<double>(msg.frameOffset) / m_config.sampleRate) *
                     (m_transport.bpm() / 60.0);
                 double relBeat = msgBeat - rs.recordStartBeat;
-                if (relBeat < 0) relBeat = 0;
+                // Events before the punch-in point (possible when the
+                // start grid beat falls inside this block) belong to
+                // the pre-roll — don't fold them onto beat 0.
+                if (relBeat < -1e-9) continue;
+                if (relBeat < 0.0) relBeat = 0.0;
 
                 if (msg.type == midi::MidiMessage::Type::NoteOn && msg.velocity > 0) {
                     TrackRecordState::PendingNote pn;
@@ -1561,6 +1611,180 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
     }
 }
 
+void AudioEngine::startMidiRecord(int trackIndex, int sceneIndex, bool overdub,
+                                  int recordLengthBars, QuantizeMode quantize) {
+    if (trackIndex < 0 || trackIndex >= kMaxTracks || m_trackType[trackIndex] != 1)
+        return;
+
+    // ── Stop anything currently playing on this track ──
+    // Only one clip per track can play OR record at a time. Immediate
+    // stop: the previous clip should end when the take is armed. Flush
+    // held notes so they don't sustain into the recording.
+    m_clipEngine.scheduleStop(trackIndex, QuantizeMode::None);
+    m_midiClipEngine.scheduleStop(trackIndex, QuantizeMode::None);
+    for (uint8_t n = 0; n < 128; ++n) {
+        m_trackMidiBuffers[trackIndex].addMessage(
+            midi::MidiMessage::noteOff(0, n, 0, 0));
+    }
+
+    auto& rs = m_trackRecordStates[trackIndex];
+    rs.reset();
+    // Allocate the live-view note buffer once (reused on subsequent
+    // records). Sized before `recording` is published so the UI never
+    // sees a recording track with an empty buffer.
+    if (static_cast<int>(rs.liveNotes.size()) != TrackRecordState::kMaxLiveNotes)
+        rs.liveNotes.resize(TrackRecordState::kMaxLiveNotes);
+    rs.recording = true;
+    rs.targetScene = sceneIndex;
+    rs.overdub = overdub;
+    rs.targetLengthBars = recordLengthBars;
+    rs.usedCountIn = true;
+
+    const double now = m_transport.positionInBeats();
+    const bool wasPlaying = m_transport.isPlaying();
+    if (!m_transport.isRecording())
+        m_transport.startRecording();
+
+    // Record quantize applies whether the transport is already rolling
+    // or this message starts it. From stop, target 0/bar-boundary is
+    // immediate; a mid-bar position waits for the next grid boundary
+    // (after the count-in, if one is configured).
+    const double target =
+        nextRecordGridBeat(now, quantize, m_transport.beatsPerBar());
+    rs.startTargetBeat = target;
+    rs.recordStartBeat = target;
+    rs.pendingStart = target > now + 1e-9;
+
+    if (!wasPlaying) {
+        if (m_transport.countInBars() > 0) {
+            m_transport.beginCountIn();
+            rs.pendingStart = true;
+            rs.startAfterCountIn = true;
+            m_transport.play();
+        } else {
+            m_transport.play();
+        }
+    } else if (m_transport.isCountingIn()) {
+        // Another track armed the count-in; wait for it to finish,
+        // then for the record grid if the target is still ahead.
+        rs.pendingStart = true;
+        rs.startAfterCountIn = true;
+    }
+
+    LOG_INFO("Audio",
+             "startMidiRecord: track=%d scene=%d quantize=%d wasPlaying=%d pending=%d target=%.3f",
+             trackIndex, sceneIndex, static_cast<int>(quantize),
+             wasPlaying ? 1 : 0, rs.pendingStart ? 1 : 0, rs.startTargetBeat);
+}
+
+void AudioEngine::startAudioRecord(int trackIndex, int sceneIndex, bool overdub,
+                                   int recordLengthBars, QuantizeMode quantize) {
+    if (trackIndex < 0 || trackIndex >= kMaxTracks || m_trackType[trackIndex] != 0)
+        return;
+
+    m_clipEngine.scheduleStop(trackIndex, QuantizeMode::None);
+    m_midiClipEngine.scheduleStop(trackIndex, QuantizeMode::None);
+
+    auto& ars = m_audioRecordStates[trackIndex];
+    ars.reset();
+    ars.targetScene = sceneIndex;
+    ars.overdub = overdub;
+    ars.targetLengthBars = recordLengthBars;
+    ars.channels = m_config.inputChannels;
+    // Buffer sized BEFORE recording=true so the UI thread, which polls
+    // liveAudioRecording() each frame, never sees recording==true while
+    // ars.buffer is mid-resize. Allocates only as a fallback — App calls
+    // prepareRecording() on the UI thread first.
+    static constexpr int64_t kMaxRecordSec = 300;
+    ars.maxFrames = static_cast<int64_t>(m_config.sampleRate * kMaxRecordSec);
+    const size_t need = static_cast<size_t>(ars.channels) * ars.maxFrames;
+    if (ars.buffer.size() < need)
+        ars.buffer.resize(need, 0.0f);
+    ars.recordedFrames = 0;
+    ars.recording = true;   // publish — UI may now read
+    ars.usedCountIn = true;
+
+    const double now = m_transport.positionInBeats();
+    const bool wasPlaying = m_transport.isPlaying();
+    if (!m_transport.isRecording())
+        m_transport.startRecording();
+
+    const double target =
+        nextRecordGridBeat(now, quantize, m_transport.beatsPerBar());
+    ars.startTargetBeat = target;
+    ars.recordStartBeat = target;
+    ars.pendingStart = target > now + 1e-9;
+
+    if (!wasPlaying) {
+        if (m_transport.countInBars() > 0) {
+            m_transport.beginCountIn();
+            ars.pendingStart = true;
+            ars.startAfterCountIn = true;
+            m_transport.play();
+        } else {
+            m_transport.play();
+        }
+    } else if (m_transport.isCountingIn()) {
+        ars.pendingStart = true;
+        ars.startAfterCountIn = true;
+    }
+
+    LOG_INFO("Audio",
+             "startAudioRecord: track=%d scene=%d quantize=%d wasPlaying=%d pending=%d target=%.3f",
+             trackIndex, sceneIndex, static_cast<int>(quantize),
+             wasPlaying ? 1 : 0, ars.pendingStart ? 1 : 0, ars.startTargetBeat);
+}
+
+void AudioEngine::resolvePendingRecordStarts(int bufferSize) {
+    if (!m_transport.isPlaying() || m_transport.isCountingIn())
+        return;
+
+    const double blockStartBeat = m_transport.positionInBeats();
+    const double spb = m_transport.samplesPerBeat();
+    const double blockEndBeat = blockStartBeat +
+        (spb > 0.0 ? static_cast<double>(bufferSize) / spb : 0.0);
+    constexpr double kEps = 1e-9;
+
+    auto resolve = [&](auto& state, const char* kind, int t) {
+        if (!state.recording || !state.pendingStart) return;
+        const double target = state.startTargetBeat;
+        if (state.startAfterCountIn) {
+            state.startAfterCountIn = false;
+            if (target <= blockStartBeat + kEps) {
+                // The count-in ended at/after the target beat (the usual
+                // start-at-bar case). Position already includes the
+                // leftover frames from the count-in block, so capture
+                // begins at this block — not at the older target.
+                state.recordStartBeat = blockStartBeat;
+                state.pendingStart = false;
+                LOG_INFO("Audio", "%s record start resolved after count-in: track=%d atBeat=%.3f",
+                         kind, t, state.recordStartBeat);
+                return;
+            }
+            // Count-in finished before the grid beat — keep waiting.
+        }
+        if (blockStartBeat + kEps >= target) {
+            state.recordStartBeat = target;
+            state.pendingStart = false;
+            LOG_INFO("Audio", "%s record start resolved: track=%d atBeat=%.3f",
+                     kind, t, state.recordStartBeat);
+        } else if (blockEndBeat > target + kEps) {
+            // Boundary falls inside this block — start mid-block. MIDI
+            // capture rejects events before target; audio capture skips
+            // the matching leading frames.
+            state.recordStartBeat = target;
+            state.pendingStart = false;
+            LOG_INFO("Audio", "%s record start resolved mid-block: track=%d atBeat=%.3f",
+                     kind, t, state.recordStartBeat);
+        }
+    };
+
+    for (int t = 0; t < kMaxTracks; ++t) {
+        resolve(m_trackRecordStates[t], "MIDI", t);
+        resolve(m_audioRecordStates[t], "Audio", t);
+    }
+}
+
 void AudioEngine::processCommands() {
     // Snapshot the produced counter BEFORE draining: quiesceCommands()    // on the UI thread treats consumed >= target as proof that every
     // command produced up to `target` was popped. Storing the
@@ -1803,51 +2027,18 @@ void AudioEngine::processCommands() {
                         m_transport.play();
                     }
                     // Auto-start per-track recording for all armed
-                    // MIDI tracks. Audio tracks get the parallel
-                    // setup just below — kept as a separate loop so
-                    // the per-track-state types (m_trackRecordStates
-                    // for MIDI vs m_audioRecordStates for audio) stay
-                    // legible.
+                    // tracks. The explicit Start*RecordMsg path (App,
+                    // SessionPanel, Lua start_record) normally got here
+                    // first and already marked these tracks recording;
+                    // this fallback covers the bare TransportRecordMsg
+                    // paths (MIDI mapping / Lua set_recording).
                     for (int t = 0; t < kMaxTracks; ++t) {
-                        if (m_trackArmed[t] && m_trackType[t] == 1 &&
-                            !m_trackRecordStates[t].recording) {
-                            auto& rs = m_trackRecordStates[t];
-                            rs.reset();
-                            rs.recording = true;
-                            rs.targetScene = msg.sceneIndex;
-                            rs.overdub = false;
-                            rs.recordStartBeat = m_transport.positionInBeats();
-                        }
-                    }
-                    // Audio counterpart — must also pre-allocate the
-                    // recording buffer (5 minutes max, matching the
-                    // explicit StartAudioRecordMsg path) BEFORE
-                    // setting recording=true, otherwise the UI's
-                    // live-waveform poll could read into a mid-resize
-                    // vector.
-                    for (int t = 0; t < kMaxTracks; ++t) {
-                        if (m_trackArmed[t] && m_trackType[t] == 0 &&
-                            !m_audioRecordStates[t].recording) {
-                            auto& ars = m_audioRecordStates[t];
-                            ars.reset();
-                            ars.targetScene = msg.sceneIndex;
-                            ars.overdub = false;
-                            ars.channels = m_config.inputChannels;
-                            constexpr int64_t kMaxRecSec = 300;
-                            ars.maxFrames = static_cast<int64_t>(
-                                m_config.sampleRate * kMaxRecSec);
-                            // Allocates only as a fallback — App calls
-                            // prepareRecording() on the UI thread before
-                            // triggering the start.
-                            const size_t need = static_cast<size_t>(
-                                ars.channels) * ars.maxFrames;
-                            if (ars.buffer.size() < need)
-                                ars.buffer.resize(need, 0.0f);
-                            ars.recordedFrames = 0;
-                            ars.recording = true;
-                            ars.usedCountIn = true;
-                            ars.recordStartBeat = m_transport.positionInBeats();
-                        }
+                        if (!m_trackArmed[t]) continue;
+                        const QuantizeMode q = m_trackRecordQuantize[t];
+                        if (m_trackType[t] == 1 && !m_trackRecordStates[t].recording)
+                            startMidiRecord(t, msg.sceneIndex, false, 0, q);
+                        else if (m_trackType[t] == 0 && !m_audioRecordStates[t].recording)
+                            startAudioRecord(t, msg.sceneIndex, false, 0, q);
                     }
                 } else {
                     // Gracefully stop all active recordings respecting per-track quantize
@@ -1871,6 +2062,10 @@ void AudioEngine::processCommands() {
             else if constexpr (std::is_same_v<T, TransportSetCountInMsg>) {
                 m_transport.setCountInBars(msg.bars);
             }
+            else if constexpr (std::is_same_v<T, SetTrackRecordQuantizeMsg>) {
+                if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks)
+                    m_trackRecordQuantize[msg.trackIndex] = msg.quantize;
+            }
             else if constexpr (std::is_same_v<T, SetTrackArmedMsg>) {
                 if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks) {
                     m_trackArmed[msg.trackIndex] = msg.armed;
@@ -1883,62 +2078,8 @@ void AudioEngine::processCommands() {
                 }
             }
             else if constexpr (std::is_same_v<T, StartMidiRecordMsg>) {
-                if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks
-                    && m_trackType[msg.trackIndex] == 1) { // Midi only
-                    // ── Stop anything currently playing on this track ──
-                    // Only one clip per track can play OR record at a
-                    // time. Immediate (QuantizeMode::None) — the
-                    // recording starts now, the previous clip should
-                    // end now too. Stopping both clip engines is a
-                    // no-op for whichever isn't active. Flush any
-                    // held MIDI notes from the previous clip so they
-                    // don't sustain into the recording.
-                    m_clipEngine.scheduleStop(msg.trackIndex, QuantizeMode::None);
-                    m_midiClipEngine.scheduleStop(msg.trackIndex, QuantizeMode::None);
-                    for (uint8_t n = 0; n < 128; ++n) {
-                        m_trackMidiBuffers[msg.trackIndex].addMessage(
-                            midi::MidiMessage::noteOff(0, n, 0, 0));
-                    }
-
-                    auto& rs = m_trackRecordStates[msg.trackIndex];
-                    rs.reset();
-                    // Allocate the live-view note buffer once (reused on
-                    // subsequent records). Heap-backed so AudioEngine
-                    // stays small enough to stack-allocate; sized before
-                    // `recording` is published so the UI never sees a
-                    // recording track with an empty buffer. Matches the
-                    // StartAudioRecordMsg pre-allocation pattern.
-                    if (static_cast<int>(rs.liveNotes.size()) !=
-                        TrackRecordState::kMaxLiveNotes)
-                        rs.liveNotes.resize(TrackRecordState::kMaxLiveNotes);
-                    rs.recording = true;
-                    rs.targetScene = msg.sceneIndex;
-                    rs.overdub = msg.overdub;
-                    rs.targetLengthBars = msg.recordLengthBars;
-
-                    // Session recording always sets recordStartBeat explicitly,
-                    // so mark usedCountIn to skip the legacy trim in finalize.
-                    rs.usedCountIn = true;
-
-                    // Auto-arm transport recording and start playback
-                    if (!m_transport.isRecording()) {
-                        m_transport.startRecording();
-                        if (m_transport.countInBars() > 0 && !m_transport.isPlaying()) {
-                            m_transport.beginCountIn();
-                            rs.pendingStart = true;
-                            m_transport.play();
-                        } else if (!m_transport.isPlaying()) {
-                            rs.recordStartBeat = m_transport.positionInBeats();
-                            m_transport.play();
-                        } else {
-                            rs.recordStartBeat = m_transport.positionInBeats();
-                        }
-                    } else if (m_transport.isCountingIn()) {
-                        rs.pendingStart = true;
-                    } else {
-                        rs.recordStartBeat = m_transport.positionInBeats();
-                    }
-                }
+                startMidiRecord(msg.trackIndex, msg.sceneIndex, msg.overdub,
+                                msg.recordLengthBars, msg.quantize);
             }
             else if constexpr (std::is_same_v<T, StopMidiRecordMsg>) {
                 if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks) {
@@ -1953,62 +2094,8 @@ void AudioEngine::processCommands() {
                 }
             }
             else if constexpr (std::is_same_v<T, StartAudioRecordMsg>) {
-                if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks
-                    && m_trackType[msg.trackIndex] == 0) { // Audio only
-                    // ── Stop anything currently playing on this track ──
-                    // Same one-clip-per-track invariant as the MIDI
-                    // path above. Without this, an armed audio track
-                    // with a clip playing would mix the live input
-                    // (recording) with the playing clip — both
-                    // visually wrong (two simultaneous "active"
-                    // states on one track) and audibly muddy if the
-                    // user monitors. Immediate stop, no quantize.
-                    m_clipEngine.scheduleStop(msg.trackIndex, QuantizeMode::None);
-                    m_midiClipEngine.scheduleStop(msg.trackIndex, QuantizeMode::None);
-
-                    auto& ars = m_audioRecordStates[msg.trackIndex];
-                    ars.reset();
-                    ars.targetScene = msg.sceneIndex;
-                    ars.overdub = msg.overdub;
-                    ars.targetLengthBars = msg.recordLengthBars;
-                    ars.channels = m_config.inputChannels;
-                    // Buffer is sized BEFORE recording=true so the UI thread,
-                    // which polls liveAudioRecording() each frame for
-                    // the live-waveform preview on the session cell,
-                    // never sees `recording==true` while ars.buffer is
-                    // mid-resize. Allocates only as a fallback — App
-                    // calls prepareRecording() on the UI thread first.
-                    static constexpr int64_t kMaxRecordSec = 300;
-                    ars.maxFrames = static_cast<int64_t>(m_config.sampleRate * kMaxRecordSec);
-                    const size_t need = static_cast<size_t>(ars.channels) * ars.maxFrames;
-                    if (ars.buffer.size() < need)
-                        ars.buffer.resize(need, 0.0f);
-                    ars.recordedFrames = 0;
-                    ars.recording = true;   // publish — UI may now read
-
-                    // Session recording always sets recordStartBeat explicitly,
-                    // so mark usedCountIn to skip the legacy trim in finalize.
-                    ars.usedCountIn = true;
-
-                    // Auto-arm transport recording and start playback
-                    if (!m_transport.isRecording()) {
-                        m_transport.startRecording();
-                        if (m_transport.countInBars() > 0 && !m_transport.isPlaying()) {
-                            m_transport.beginCountIn();
-                            ars.pendingStart = true;
-                            m_transport.play();
-                        } else if (!m_transport.isPlaying()) {
-                            ars.recordStartBeat = m_transport.positionInBeats();
-                            m_transport.play();
-                        } else {
-                            ars.recordStartBeat = m_transport.positionInBeats();
-                        }
-                    } else if (m_transport.isCountingIn()) {
-                        ars.pendingStart = true;
-                    } else {
-                        ars.recordStartBeat = m_transport.positionInBeats();
-                    }
-                }
+                startAudioRecord(msg.trackIndex, msg.sceneIndex, msg.overdub,
+                                 msg.recordLengthBars, msg.quantize);
             }
             else if constexpr (std::is_same_v<T, StopAudioRecordMsg>) {
                 if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks) {
@@ -2253,22 +2340,6 @@ int AudioEngine::flushScheduledNotes() {
 void AudioEngine::checkPendingRecordStops(int bufferSize) {
     if (!m_transport.isPlaying()) return;
 
-    // Resolve pending record starts after count-in finishes
-    bool countingIn = m_transport.isCountingIn();
-    if (!countingIn) {
-        for (int t = 0; t < kMaxTracks; ++t) {
-            if (m_trackRecordStates[t].recording && m_trackRecordStates[t].pendingStart) {
-                m_trackRecordStates[t].recordStartBeat = m_transport.positionInBeats();
-                m_trackRecordStates[t].pendingStart = false;
-                LOG_INFO("Audio", "MIDI record start resolved: track=%d recordStartBeat=%.3f", t, m_trackRecordStates[t].recordStartBeat);
-            }
-            if (m_audioRecordStates[t].recording && m_audioRecordStates[t].pendingStart) {
-                m_audioRecordStates[t].recordStartBeat = m_transport.positionInBeats();
-                m_audioRecordStates[t].pendingStart = false;
-            }
-        }
-    }
-
     int64_t pos = m_transport.positionInSamples();
     int64_t prevPos = pos - bufferSize;
     double spb = m_transport.samplesPerBar();
@@ -2279,7 +2350,7 @@ void AudioEngine::checkPendingRecordStops(int bufferSize) {
 
     for (int t = 0; t < kMaxTracks; ++t) {
         auto& rs = m_trackRecordStates[t];
-        // Skip auto-stop checks if still waiting for count-in
+        // Skip auto-stop checks while waiting for count-in / record grid
         if (rs.pendingStart) continue;
         // Fixed-duration auto-stop (MIDI)
         if (rs.recording && rs.targetLengthBars > 0 && rs.pendingStopQuantize == QuantizeMode::None) {
@@ -2301,7 +2372,7 @@ void AudioEngine::checkPendingRecordStops(int bufferSize) {
         }
 
         auto& ars = m_audioRecordStates[t];
-        // Skip auto-stop checks if still waiting for count-in
+        // Skip auto-stop checks while waiting for count-in / record grid
         if (ars.pendingStart) continue;
         // Fixed-duration auto-stop (audio)
         if (ars.recording && ars.targetLengthBars > 0 && ars.pendingStopQuantize == QuantizeMode::None) {
@@ -2335,8 +2406,8 @@ AudioEngine::LiveMidiRecording AudioEngine::liveMidiRecording(int track) const {
     out.noteCount    = std::min(rs.liveNoteCount.load(std::memory_order_acquire),
                                 static_cast<int>(rs.liveNotes.size()));
     out.pendingStart = rs.pendingStart;
-    // During count-in (pendingStart) recordStartBeat isn't meaningful
-    // yet and no notes are captured, so report a zero playhead.
+    // While a take is pending (count-in / record grid) no notes are
+    // captured, so report a zero playhead.
     const double cur = m_transport.positionInBeats();
     out.currentBeatRel = rs.pendingStart
                        ? 0.0

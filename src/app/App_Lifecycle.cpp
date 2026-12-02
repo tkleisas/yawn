@@ -303,10 +303,12 @@ bool App::init() {
             const int recBars = armedSlot ? armedSlot->recordLengthBars : 0;
             if (trk.type == Track::Type::Midi) {
                 m_audioEngine.sendCommand(audio::StartMidiRecordMsg{
-                    t, sceneIdx, trk.midiOverdub, recBars});
+                    t, sceneIdx, trk.midiOverdub, recBars,
+                    trk.recordQuantize});
             } else if (trk.type == Track::Type::Audio) {
                 m_audioEngine.sendCommand(audio::StartAudioRecordMsg{
-                    t, sceneIdx, /*overdub*/false, recBars});
+                    t, sceneIdx, /*overdub*/false, recBars,
+                    trk.recordQuantize});
             }
             trk.defaultScene = sceneIdx;
             // Visual tracks aren't recordable; ignore arming.
@@ -390,13 +392,15 @@ bool App::init() {
                 const int recBars = armedSlot ? armedSlot->recordLengthBars : 0;
                 if (trk.type == Track::Type::Midi) {
                     m_audioEngine.sendCommand(audio::StartMidiRecordMsg{
-                        t, targetScene, trk.midiOverdub, recBars});
+                        t, targetScene, trk.midiOverdub, recBars,
+                        trk.recordQuantize});
                 } else if (trk.type == Track::Type::Audio) {
                     // Audio recording is always new-take per the
                     // v0.61 design discussion — no per-track
                     // overdub flag.
                     m_audioEngine.sendCommand(audio::StartAudioRecordMsg{
-                        t, targetScene, /*overdub*/false, recBars});
+                        t, targetScene, /*overdub*/false, recBars,
+                        trk.recordQuantize});
                 }
                 // Visual tracks aren't recordable; ignore arming
                 // them silently.
@@ -542,6 +546,17 @@ bool App::init() {
     });
 
     m_settings = util::AppSettings::load();
+
+    // Seed the project's default record quantize and the initial
+    // (pre-settings) default tracks with the saved preference. Projects
+    // loaded later carry their own per-track value.
+    {
+        const auto rq = static_cast<audio::QuantizeMode>(
+            std::clamp(m_settings.defaultRecordQuantize, 0, 2));
+        m_project.setDefaultRecordQuantize(rq);
+        for (int t = 0; t < m_project.numTracks(); ++t)
+            m_project.track(t).recordQuantize = rq;
+    }
 
     // Apply persisted UI font scale to the fw2 theme before any widget
     // measures itself — multiplying the baked-in font sizes makes every

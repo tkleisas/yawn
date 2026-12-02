@@ -185,6 +185,16 @@ public:
 
     Project() = default;
 
+    // Default record-start quantize for newly created tracks. Seeded
+    // from Preferences → Defaults by App; persisted projects carry a
+    // per-track value, so this only matters for the next track.
+    audio::QuantizeMode defaultRecordQuantize() const {
+        return m_defaultRecordQuantize;
+    }
+    void setDefaultRecordQuantize(audio::QuantizeMode q) {
+        m_defaultRecordQuantize = q;
+    }
+
     void init(int numTracks = kDefaultNumTracks, int numScenes = kDefaultNumScenes) {
         m_tracks.resize(numTracks);
         m_scenes.resize(numScenes);
@@ -193,6 +203,7 @@ public:
         for (int t = 0; t < numTracks; ++t) {
             m_tracks[t].name = "Track " + std::to_string(t + 1);
             m_tracks[t].colorIndex = t;
+            m_tracks[t].recordQuantize = m_defaultRecordQuantize;
             assignTrackUid(m_tracks[t]);
             m_clipSlots[t].resize(numScenes);
         }
@@ -468,6 +479,7 @@ public:
         Track t;
         t.name = "Track " + std::to_string(m_tracks.size() + 1);
         t.colorIndex = static_cast<int>(m_tracks.size());
+        t.recordQuantize = m_defaultRecordQuantize;
         assignTrackUid(t);
         m_tracks.push_back(t);
 
@@ -480,6 +492,7 @@ public:
         t.name = name;
         t.type = type;
         t.colorIndex = static_cast<int>(m_tracks.size());
+        t.recordQuantize = m_defaultRecordQuantize;
         assignTrackUid(t);
         m_tracks.push_back(t);
 
@@ -724,6 +737,10 @@ private:
     std::vector<std::vector<ClipSlot>> m_clipSlots;
     ViewMode m_viewMode = ViewMode::Session;
     double m_arrangementLength = 64.0; // default 16 bars
+    // Default record-start quantize applied to new tracks (see
+    // defaultRecordQuantize()). Loaded projects overwrite per-track
+    // values from JSON; this is only the fallback for legacy files.
+    audio::QuantizeMode m_defaultRecordQuantize = audio::QuantizeMode::NextBar;
     // Global automation-record arm (see globalAutoRecord()).
     bool m_globalAutoRecord = false;
 

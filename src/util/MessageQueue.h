@@ -230,6 +230,15 @@ struct TransportSetCountInMsg {
     int bars;
 };
 
+// Per-track record-start quantize. Mirrors Track::recordQuantize in the
+// engine so the bare TransportRecordMsg path (MIDI mapping / Lua
+// set_recording) starts takes on the same grid as the UI paths, which
+// pass the mode explicitly in Start*RecordMsg.
+struct SetTrackRecordQuantizeMsg {
+    int trackIndex;
+    QuantizeMode quantize = QuantizeMode::None;
+};
+
 // Track arm state
 struct SetTrackArmedMsg {
     int trackIndex;
@@ -247,6 +256,11 @@ struct StartMidiRecordMsg {
     int sceneIndex;
     bool overdub; // true = overdub into existing clip, false = replace
     int recordLengthBars = 0;  // 0 = unlimited
+    // Start alignment. None = punch in immediately; NextBeat/NextBar
+    // = wait for the next grid boundary before capturing. Applies from
+    // stop too (a position already on the grid starts immediately;
+    // count-in runs first when configured).
+    QuantizeMode quantize = QuantizeMode::None;
 };
 
 struct StopMidiRecordMsg {
@@ -259,6 +273,8 @@ struct StartAudioRecordMsg {
     int sceneIndex;
     bool overdub = false; // true = mix into existing clip buffer
     int recordLengthBars = 0;  // 0 = unlimited
+    // See StartMidiRecordMsg::quantize.
+    QuantizeMode quantize = QuantizeMode::None;
 };
 
 struct StopAudioRecordMsg {
@@ -394,6 +410,7 @@ using AudioCommand = std::variant<
     SetClipAutoRecordDisabledMsg,
     TransportRecordMsg,
     TransportSetCountInMsg,
+    SetTrackRecordQuantizeMsg,
     SetTrackArmedMsg,
     SetTrackMonitorMsg,
     StartMidiRecordMsg,

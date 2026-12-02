@@ -244,8 +244,10 @@ void App::saveProject() {
 void App::doNewProject() {
     m_audioEngine.sendCommand(audio::TransportStopMsg{});
 
-    // Reset project to defaults
+    // Reset project to defaults (keep the user's Preferences defaults)
     m_project = Project();
+    m_project.setDefaultRecordQuantize(static_cast<audio::QuantizeMode>(
+        std::clamp(m_settings.defaultRecordQuantize, 0, 2)));
     m_project.init();
 
     resetEngineState();
@@ -319,6 +321,8 @@ void App::doOpenProject(const std::filesystem::path& path) {
     // either (this runs from the frame loop — an escaping exception
     // would terminate the process).
     Project loadedProject;
+    loadedProject.setDefaultRecordQuantize(static_cast<audio::QuantizeMode>(
+        std::clamp(m_settings.defaultRecordQuantize, 0, 2)));
     bool loaded = false;
     try {
         loaded = ProjectSerializer::loadFromFolder(
@@ -478,6 +482,7 @@ void App::syncTracksToEngine() {
                                                            : 2;  // Visual
         m_audioEngine.sendCommand(audio::SetTrackTypeMsg{i, type});
         m_audioEngine.sendCommand(audio::SetTrackArmedMsg{i, trk.armed});
+        m_audioEngine.sendCommand(audio::SetTrackRecordQuantizeMsg{i, trk.recordQuantize});
         m_audioEngine.sendCommand(audio::SetTrackMonitorMsg{i, static_cast<uint8_t>(trk.monitorMode)});
         m_audioEngine.sendCommand(audio::SetTrackAudioInputChMsg{i, trk.audioInputCh});
         m_audioEngine.sendCommand(audio::SetTrackMonoMsg{i, trk.mono});

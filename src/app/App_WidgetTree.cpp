@@ -112,6 +112,8 @@ void App::addTrackOfType(Track::Type type) {
                     markDirty();
                 }, ""});
             LOG_INFO("Audio", "Added Audio track %d", m_project.numTracks());
+            m_audioEngine.sendCommand(audio::SetTrackRecordQuantizeMsg{
+                idx, m_project.track(idx).recordQuantize});
             break;
         }
         case Track::Type::Midi: {
@@ -133,6 +135,8 @@ void App::addTrackOfType(Track::Type type) {
                     markDirty();
                 }, ""});
             LOG_INFO("MIDI", "Added MIDI track %d (with SubSynth)", m_project.numTracks());
+            m_audioEngine.sendCommand(audio::SetTrackRecordQuantizeMsg{
+                idx, m_project.track(idx).recordQuantize});
             break;
         }
         case Track::Type::Visual: {
@@ -594,6 +598,9 @@ void App::buildWidgetTree() {
             m_settings.bufferSize = s.bufferSize;
             m_settings.defaultLaunchQuantize = static_cast<int>(s.defaultLaunchQuantize);
             m_settings.defaultRecordQuantize = static_cast<int>(s.defaultRecordQuantize);
+            // Applies to tracks created from now on; existing tracks
+            // keep their per-track Record Quantize menu value.
+            m_project.setDefaultRecordQuantize(s.defaultRecordQuantize);
             m_settings.enabledMidiInputs = s.enabledMidiInputs;
             m_settings.enabledMidiOutputs = s.enabledMidiOutputs;
             m_settings.metronomeVolume = s.metronomeVolume;

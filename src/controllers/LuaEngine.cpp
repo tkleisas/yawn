@@ -685,11 +685,12 @@ static int l_start_record(lua_State* L) {
     auto* slot = mgr->project()->getSlot(t, s);
     const int rlb = slot ? slot->recordLengthBars : 0;
     auto trackType = mgr->project()->track(t).type;
+    const auto recQ = mgr->project()->track(t).recordQuantize;
 
     if (trackType == Track::Type::Midi)
-        mgr->sendCommand(audio::StartMidiRecordMsg{t, s, overdub, rlb});
+        mgr->sendCommand(audio::StartMidiRecordMsg{t, s, overdub, rlb, recQ});
     else if (trackType == Track::Type::Audio)
-        mgr->sendCommand(audio::StartAudioRecordMsg{t, s, overdub, rlb});
+        mgr->sendCommand(audio::StartAudioRecordMsg{t, s, overdub, rlb, recQ});
     // Visual tracks don't record.
     return 0;
 }

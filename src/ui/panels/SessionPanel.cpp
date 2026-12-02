@@ -336,10 +336,11 @@ bool SessionPanel::onMouseDownWithClicks(MouseEvent& e, int clickCount) {
                     int rlb = slot ? slot->recordLengthBars : 0;
                     LOG_INFO("User", "click empty armed slot → start record (track=%d scene=%d type=%s rlb=%d)",
                              ti, si, trackType == Track::Type::Midi ? "midi" : "audio", rlb);
+                    const auto recQ = m_project->track(ti).recordQuantize;
                     if (trackType == Track::Type::Midi)
-                        m_engine->sendCommand(audio::StartMidiRecordMsg{ti, si, true, rlb});
+                        m_engine->sendCommand(audio::StartMidiRecordMsg{ti, si, true, rlb, recQ});
                     else if (trackType == Track::Type::Audio)
-                        m_engine->sendCommand(audio::StartAudioRecordMsg{ti, si, true, rlb});
+                        m_engine->sendCommand(audio::StartAudioRecordMsg{ti, si, true, rlb, recQ});
                     // Visual tracks can't record.
                 }
             } else {
@@ -383,10 +384,11 @@ bool SessionPanel::onMouseDownWithClicks(MouseEvent& e, int clickCount) {
                         LOG_INFO("User", "click body of empty armed slot → start record (track=%d scene=%d type=%s overdub=%d rlb=%d)",
                                  ti, si, trackType == Track::Type::Midi ? "midi" : "audio",
                                  !shift ? 1 : 0, rlb);
+                        const auto recQ = m_project->track(ti).recordQuantize;
                         if (trackType == Track::Type::Midi)
-                            m_engine->sendCommand(audio::StartMidiRecordMsg{ti, si, !shift, rlb});
+                            m_engine->sendCommand(audio::StartMidiRecordMsg{ti, si, !shift, rlb, recQ});
                         else if (trackType == Track::Type::Audio)
-                            m_engine->sendCommand(audio::StartAudioRecordMsg{ti, si, !shift, rlb});
+                            m_engine->sendCommand(audio::StartAudioRecordMsg{ti, si, !shift, rlb, recQ});
                     }
                 }
             }
@@ -445,10 +447,12 @@ bool SessionPanel::launchOrStopSlot(int ti, int si) {
         m_trackStates[ti].playing      = true;
         m_trackStates[ti].playingScene = si;
     } else if (trackArmed) {
+        const int rlb = slot ? slot->recordLengthBars : 0;
+        const auto recQ = m_project->track(ti).recordQuantize;
         if (trackType == Track::Type::Midi)
-            m_engine->sendCommand(audio::StartMidiRecordMsg{ti, si, true});
+            m_engine->sendCommand(audio::StartMidiRecordMsg{ti, si, true, rlb, recQ});
         else if (trackType == Track::Type::Audio)
-            m_engine->sendCommand(audio::StartAudioRecordMsg{ti, si, true});
+            m_engine->sendCommand(audio::StartAudioRecordMsg{ti, si, true, rlb, recQ});
         // Visual tracks can't record.
     } else {
         return false;

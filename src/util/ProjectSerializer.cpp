@@ -6,6 +6,7 @@
 #include "util/EffectChainJson.h"
 #include "visual/VisualEngineAPI.h"
 
+#include <algorithm>
 #include <charconv>
 
 #ifdef YAWN_HAS_VST3
@@ -1234,6 +1235,7 @@ bool ProjectSerializer::saveToFolder(const fs::path& folderPath,
         tj["midiInputChannel"] = tr.midiInputChannel;
         tj["armed"] = tr.armed;
         tj["midiOverdub"] = tr.midiOverdub;
+        tj["recordQuantize"] = static_cast<int>(tr.recordQuantize);
         tj["defaultScene"] = tr.defaultScene;
         tj["sidechainSource"] = tr.sidechainSource;
         tj["resampleSource"] = tr.resampleSource;
@@ -1596,6 +1598,14 @@ bool ProjectSerializer::loadFromFolder(const fs::path& folderPath,
             tr.midiInputChannel = tj.value("midiInputChannel", -1);
             tr.armed = tj.value("armed", false);
             tr.midiOverdub = tj.value("midiOverdub", false);
+            {
+                // Legacy projects predate per-track record quantize —
+                // use the Preferences default they were loaded with.
+                int q = tj.value("recordQuantize",
+                    static_cast<int>(project.defaultRecordQuantize()));
+                q = std::clamp(q, 0, 2);
+                tr.recordQuantize = static_cast<audio::QuantizeMode>(q);
+            }
             tr.defaultScene = tj.value("defaultScene", -1);
             tr.sidechainSource = tj.value("sidechainSource", -1);
             tr.resampleSource = tj.value("resampleSource", -1);
