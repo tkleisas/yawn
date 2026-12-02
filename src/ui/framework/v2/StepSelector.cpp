@@ -77,12 +77,24 @@ Size FwStepSelector::onMeasure(Constraints c, UIContext& ctx) {
     // so arrows stay clickable even with tiny values.
     float valueW = 40.0f;
     if (ctx.textMetrics) {
-        // Try formatting min/max and pick whichever is wider as a
-        // rough upper bound.
-        std::string lo = m_formatter ? m_formatter(m_min) : std::to_string(m_min);
-        std::string hi = m_formatter ? m_formatter(m_max) : std::to_string(m_max);
-        valueW = std::max(ctx.textMetrics->textWidth(lo, fontSize),
-                          ctx.textMetrics->textWidth(hi, fontSize));
+        // Measure every possible formatted value, not just min/max.
+        // Label lists like Room … Cathedral … Cloud have their longest
+        // string in the middle; measuring only the endpoints clipped
+        // those names inside the arrow zones.
+        const int range = m_max - m_min;
+        if (m_formatter && range >= 0 && range <= 256) {
+            valueW = 0.0f;
+            for (int v = m_min; v <= m_max; ++v) {
+                const std::string text = m_formatter(v);
+                valueW = std::max(valueW,
+                    ctx.textMetrics->textWidth(text, fontSize));
+            }
+        } else {
+            std::string lo = m_formatter ? m_formatter(m_min) : std::to_string(m_min);
+            std::string hi = m_formatter ? m_formatter(m_max) : std::to_string(m_max);
+            valueW = std::max(ctx.textMetrics->textWidth(lo, fontSize),
+                              ctx.textMetrics->textWidth(hi, fontSize));
+        }
         valueW = std::max(24.0f, valueW + m.baseUnit * 2.0f);
     }
     float w = m_arrowWidth * 2.0f + valueW;

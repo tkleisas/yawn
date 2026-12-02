@@ -236,8 +236,8 @@ public:
         // Theme baseline is 15/13 px; we go a bit smaller to fit the
         // panel but not so small it disappears. Header is bumped vs
         // the body text so "MODULATOR" is readable on its own row.
-        const float headerFs = 13.0f;
-        const float lblFs    = 12.0f;
+        const float headerFs = theme().metrics.fontSize;
+        const float lblFs    = theme().metrics.fontSizeSmall;
 
         r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
                    Color{20, 20, 26, 255});

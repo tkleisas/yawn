@@ -82,7 +82,7 @@ public:
         r.drawRectOutline(m_waveRect.x, m_waveRect.y, m_waveRect.w, m_waveRect.h,
                           Color{50, 50, 60, 255});
 
-        const float lblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.92 px
+        const float lblFs = theme().metrics.fontSizeSmall;
         const char* label = m_reverse ? "SAMPLE \xe2\x97\x80" : "SAMPLE";
         if (tm)
             tm->drawText(r, label, m_waveRect.x + 3, m_waveRect.y + 1,
@@ -90,9 +90,9 @@ public:
 
         if (m_sampleData && m_sampleFrames > 0) {
             const float px = m_waveRect.x + 2;
-            const float py = m_waveRect.y + 10;
+            const float py = m_waveRect.y + lblFs + 2.0f;
             const float pw = m_waveRect.w - 4;
-            const float ph = m_waveRect.h - 12;
+            const float ph = m_waveRect.h - (lblFs + 4.0f);
             if (pw > 10 && ph > 6) {
                 const float lsX = px + m_loopStart * pw;
                 const float leX = px + m_loopEnd * pw;

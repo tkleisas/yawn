@@ -584,9 +584,9 @@ public:
                     const int row = static_cast<int>(i) / cols;
                     auto& c = m_controls[(size_t)idx];
                     const float cw = cellWidth(c);
-                    Rect r{cx, bounds.y + 20.0f + row * 68.0f, cw, 64.0f};
+                    Rect r{cx, bounds.y + 20.0f + row * 84.0f, cw, 80.0f};
                     c.bounds = r;
-                    c.widget()->measure(Constraints::tight(cw, 64.0f), ctx);
+                    c.widget()->measure(Constraints::tight(cw, 80.0f), ctx);
                     c.widget()->layout(r, ctx);
                 }
                 cx += colW[col] + 4.0f;
@@ -607,8 +607,8 @@ public:
 
         m_display.render(ctx);
 
-        const float fs = 8.0f;
-        const Color labelCol{170, 148, 112, 230};
+        const float fs = theme().metrics.fontSizeSmall;
+        const Color labelCol{185, 165, 130, 245};
         for (const auto& sec : m_sections)
         {
             if (tm && !sec.label.empty())
@@ -854,8 +854,8 @@ private:
     static float cellWidth(const Control& c)
     {
         if (c.kind == Control::Kind::Step)
-            return c.index == 0 ? 122.0f : 96.0f;
-        return 62.0f;
+            return c.index == 0 ? 132.0f : 104.0f;
+        return 68.0f;
     }
 
     float sectionWidth(const Section& s) const

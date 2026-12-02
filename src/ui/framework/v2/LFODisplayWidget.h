@@ -70,10 +70,12 @@ public:
         r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
                           Color{50, 50, 60, 255});
 
+        const float topFs = theme().metrics.fontSizeSmall;
+        const float botFs = theme().metrics.fontSizeSmall;
         const float wx = m_bounds.x + 4;
-        const float wy = m_bounds.y + 10;
+        const float wy = m_bounds.y + topFs + 2.0f;
         const float ww = m_bounds.w - 8;
-        const float wh = m_bounds.h - 14;
+        const float wh = m_bounds.h - (topFs + 2.0f) - (botFs + 3.0f);
         if (ww < 10 || wh < 6) return;
 
         const float midY = wy + wh / 2;
@@ -129,7 +131,7 @@ public:
         r.popClip();
 
         auto* tm = ctx.textMetrics;
-        const float lblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.9 px
+        const float lblFs = topFs;
         static const char* shapeNames[] = {"Sin", "Tri", "Saw", "Sqr", "S&H"};
         const char* sn = (m_shape >= 0 && m_shape <= 4) ? shapeNames[m_shape] : "?";
         if (tm)
@@ -150,8 +152,8 @@ public:
             const std::string label =
                 (m_targetLabel.empty() ? "— no target —" : m_targetLabel)
                 + "  \xE2\x96\xBE";
-            const float ty = m_bounds.y + m_bounds.h - 13;
-            r.drawRect(m_bounds.x + 1, ty - 1, m_bounds.w - 2, 13,
+            const float ty = m_bounds.y + m_bounds.h - (botFs + 3.0f);
+            r.drawRect(m_bounds.x + 1, ty - 1, m_bounds.w - 2, botFs + 3.0f,
                        Color{12, 12, 16, 210});
             const Color labelCol = m_targetLabel.empty()
                                        ? Color{150, 130, 110, 220}

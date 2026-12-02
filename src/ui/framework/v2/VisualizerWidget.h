@@ -143,7 +143,7 @@ private:
 
         // Note name (large, centered)
         const float noteFs  = theme().metrics.fontSize * 1.8f;
-        const float smallFs = theme().metrics.fontSizeSmall * 0.8f;
+        const float smallFs = std::max(12.0f, theme().metrics.fontSizeSmall * 0.9f);
 
         const auto colorForCents = [](float absCents) -> Color {
             if (absCents < 5.0f)  return Color{ 80, 255, 120, 255};
@@ -201,7 +201,7 @@ private:
 
         // Cent labels
         if (ctx.textMetrics) {
-            const float lblFs = theme().metrics.fontSizeSmall * 0.65f;
+            const float lblFs = std::max(11.0f, theme().metrics.fontSizeSmall * 0.8f);
             ctx.textMetrics->drawText(r, "-50",
                                        gaugeX - 2, gaugeY + gaugeH + 3,
                                        lblFs, Color{80, 80, 90, 200});

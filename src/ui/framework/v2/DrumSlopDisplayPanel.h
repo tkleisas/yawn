@@ -136,7 +136,7 @@ public:
                 }
             }
         } else if (tm) {
-            const float lblFs = 7.0f * (48.0f / 26.0f);
+            const float lblFs = theme().metrics.fontSizeSmall;
             const char* msg = "Drop Loop";
             const float tw = tm->textWidth(msg, lblFs);
             const float tx = m_waveRect.x + (m_waveRect.w - tw) * 0.5f;
@@ -148,8 +148,8 @@ public:
         constexpr int cols = 4, rows = 4;
         const float cellW = m_gridRect.w / cols;
         const float cellH = m_gridRect.h / rows;
-        const float lblFs    = 6.5f * (48.0f / 26.0f);
-        const float padNumFs = 5.5f * (48.0f / 26.0f);
+        const float lblFs    = theme().metrics.fontSizeSmall * 0.9f;
+        const float padNumFs = std::max(10.0f, theme().metrics.fontSizeSmall * 0.75f);
 
         static const char* noteNames[] = {
             "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"

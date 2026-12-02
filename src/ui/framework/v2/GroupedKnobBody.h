@@ -553,10 +553,13 @@ public:
     }
 
 private:
-    static constexpr float kKnobW      = 52.0f;
-    static constexpr float kKnobH      = 64.0f;
-    static constexpr float kCellW      = 62.0f;
-    static constexpr float kRowH       = 68.0f;
+    // 80-px-tall cells leave the full disc after the label + value rows;
+    // the extra width gives compact names ("Filter Env", "Vel XFd") room
+    // without bleeding into the neighbouring column.
+    static constexpr float kKnobW      = 60.0f;
+    static constexpr float kKnobH      = 80.0f;
+    static constexpr float kCellW      = 70.0f;
+    static constexpr float kRowH       = 84.0f;
     static constexpr float kLabelRowH  = 20.0f;
     static constexpr float kSectionGap = 14.0f;
     static constexpr float kPadX       = 6.0f;

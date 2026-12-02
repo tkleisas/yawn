@@ -97,7 +97,9 @@ struct ThemeMetrics {
     // is driven by AppSettings::fontScale (applied via setTheme() on
     // startup + after the Preferences → Theme tab commits).
     float fontSize      = 15.0f;
-    float fontSizeSmall = 13.0f;
+    // 14 (was 13) — device/effect sub-labels were consistently the
+    // hardest text to read at 1280/1080 and scaled-down HiDPI layouts.
+    float fontSizeSmall = 14.0f;
     float fontSizeLarge = 18.0f;
     std::string fontPath;                     // empty = default bundled
     float lineHeightMultiplier = 1.2f;

@@ -54,6 +54,9 @@ public:
     virtual float getParameter(int index) const = 0;
     virtual void  setParameter(int index, float value) = 0;
 
+    // Changes when a Type-style selector alters the parameter schema.
+    virtual uint32_t parameterLayoutRevision() const { return 0; }
+
     bool bypassed() const { return m_bypassed; }
     void setBypassed(bool b) { m_bypassed = b; }
 

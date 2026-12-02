@@ -124,14 +124,14 @@ public:
         }
     };
 
-    // Layout constants (shared with v1 wrapper via constexpr re-exports).
-    // Cell size (kKnobSize + kKnobSpacing wide, kKnobSize + 22 tall =
-    // 60×66) is tuned smaller than v1's {64,70} so generic-device knobs
-    // render at the same visible size as the GroupedKnobBody knobs in
-    // Subtractive Synth (cell 62×68 there; paintKnob picks disc-diameter
-    // from min(cell.w, cell.h - labels)).
+    // Layout constants. The cell MUST leave room for the disc plus the
+    // label and value rows: 84 px gives the full 44-px disc once the
+    // two text rows are subtracted. The old 66-px cell silently shrank
+    // every generic-effect knob to ~24 px, which read as crammed and
+    // made labels feel detached from their control.
     static constexpr float kKnobSize       = 44.0f;
     static constexpr float kKnobSpacing    = 16.0f;
+    static constexpr float kCellHeight     = 84.0f;
     static constexpr int   kMaxKnobRows    = 2;
     static constexpr float kCollapsedW     = 60.0f;
     static constexpr float kMinExpandedW   = 180.0f;
@@ -143,15 +143,13 @@ public:
     static constexpr float kFsCollapsed = 16.0f;
     // CC-label font size beneath knobs. v1 used 7/26 ≈ 12.9 px.
     static constexpr float kFsCCLabel   = 12.0f;
-    // Knob label measuring for cell-width sizing (v1: 9/26 ≈ 16.6 px).
-    static constexpr float kFsKnobLabel = 14.0f;
 
     // ─── Construction / destruction ─────────────────────────────────
 
     DeviceWidget() {
         setName("DeviceWidget");
 
-        m_knobGrid.setCellSize(kKnobSize + kKnobSpacing, kKnobSize + 22.0f);
+        m_knobGrid.setCellSize(kKnobSize + kKnobSpacing, kCellHeight);
         m_knobGrid.setMaxRows(kMaxKnobRows);
         m_knobGrid.setGridPadding(8.0f);
 
@@ -200,7 +198,7 @@ public:
             }
             m_visualizer  = std::make_unique<VisualizerWidget>(mode);
             m_vizKnobGrid = std::make_unique<FwGrid>();
-            m_vizKnobGrid->setCellSize(kKnobSize + kKnobSpacing, kKnobSize + 22.0f);
+            m_vizKnobGrid->setCellSize(kKnobSize + kKnobSpacing, kCellHeight);
             m_vizKnobGrid->setMaxRows(1);
             m_vizKnobGrid->setGridPadding(8.0f);
         } else {
@@ -252,15 +250,24 @@ public:
         else
             buildKnobs(params, m_knobs, m_knobGrid, kMaxKnobRows);
 
-        // Estimate cell width from label lengths (pre-font-metrics seed).
+        // Estimate cell width from label / enum-value lengths (pre-font-
+        // metrics seed; updateCellWidth refines this with real metrics).
         size_t maxLen = 0;
-        for (auto& p : params)
+        for (auto& p : params) {
             maxLen = std::max(maxLen, p.name.size());
-        const float estW    = maxLen * 10.0f + 8.0f;
+            for (auto& label : p.valueLabels)
+                maxLen = std::max(maxLen, label.size() + 4); // arrow gutters
+        }
+        const float estW    = static_cast<float>(maxLen) * 9.0f + 24.0f;
         const float minCell = kKnobSize + kKnobSpacing;
         m_cachedCellW = std::max(minCell, estW);
-        m_knobGrid.setCellSize(m_cachedCellW, kKnobSize + 22.0f);
-        if (m_vizKnobGrid) m_vizKnobGrid->setCellSize(m_cachedCellW, kKnobSize + 22.0f);
+        m_knobGrid.setCellSize(m_cachedCellW, kCellHeight);
+        if (m_vizKnobGrid) m_vizKnobGrid->setCellSize(m_cachedCellW, kCellHeight);
+        // A live schema rebuild (Multi Delay Type, etc.) calls
+        // setParameters() after the strip is already laid out. Without an
+        // explicit invalidation the layout cache keeps the old pass and
+        // the freshly-built knobs render at zero bounds (blank body).
+        invalidate();
     }
 
     void updateParamValue(int index, float value) {
@@ -407,13 +414,15 @@ public:
         float bodyH = h - kDeviceHeaderH;
 
         if (m_isVisualizer && m_visualizer) {
-            float vizH = bodyH - 68.0f;
+            float vizH = bodyH - (kCellHeight + 4.0f);
             if (vizH < 0) vizH = 0;
             m_visualizer->measure(Constraints::tight(w - 8, vizH - 4), ctx);
             m_visualizer->layout({x + 4, bodyY + 2, w - 8, vizH - 4}, ctx);
             if (m_vizKnobGrid) {
-                m_vizKnobGrid->measure(Constraints::tight(w - 16, 64), ctx);
-                m_vizKnobGrid->layout({x + 8, bodyY + vizH + 2, w - 16, 64}, ctx);
+                m_vizKnobGrid->measure(
+                    Constraints::tight(w - 16, kCellHeight), ctx);
+                m_vizKnobGrid->layout(
+                    {x + 8, bodyY + vizH + 2, w - 16, kCellHeight}, ctx);
                 layoutKnobsInGrid(m_vizKnobs, *m_vizKnobGrid, /*maxRows*/1, ctx);
             }
         } else if (m_customBody) {
@@ -657,7 +666,11 @@ public:
             else                   std::snprintf(buf, sizeof(buf), "%.0f",  value);
         } else if (unit == "dB") std::snprintf(buf, sizeof(buf), "%.1f", value);
         else if (unit == "ms")   std::snprintf(buf, sizeof(buf), "%.0f", value);
-        else if (unit == "%")    std::snprintf(buf, sizeof(buf), "%.0f%%", value * 100.0f);
+        else if (unit == "s") {
+            if (value < 0.1f) std::snprintf(buf, sizeof(buf), "%.0fms", value * 1000.0f);
+            else              std::snprintf(buf, sizeof(buf), "%.2fs", value);
+        } else if (unit == "%")  std::snprintf(buf, sizeof(buf), "%.0f%%", value * 100.0f);
+        else if (unit == "x")    std::snprintf(buf, sizeof(buf), "%.1fx", value);
         else                      std::snprintf(buf, sizeof(buf), "%.2f", value);
         return buf;
     }
@@ -713,6 +726,7 @@ private:
     void updateCellWidth(UIContext& ctx) {
         if (!ctx.textMetrics) return;
         float maxLabelW = 0;
+        float maxWidgetW = 0;
         auto measureSlots = [&](const std::vector<ParamSlot>& slots) {
             for (auto& s : slots) {
                 std::string lbl;
@@ -720,8 +734,17 @@ private:
                 else if (s.type == ParamSlot::TToggle)       lbl = s.toggle->label();
                 else if (s.type == ParamSlot::TStepSelector) lbl = s.stepSel->label();
                 if (!lbl.empty()) {
-                    const float tw = ctx.textMetrics->textWidth(lbl, kFsKnobLabel);
+                    const float tw = ctx.textMetrics->textWidth(
+                        lbl, theme().metrics.fontSize);
                     if (tw > maxLabelW) maxLabelW = tw;
+                }
+                // Step selectors need enough room for their longest
+                // formatted value plus both arrow strips — otherwise
+                // names like "Cathedral" or "Ping-Pong" clip.
+                if (s.type == ParamSlot::TStepSelector) {
+                    const float ww =
+                        s.stepSel->measure(Constraints::unbounded(), ctx).w;
+                    if (ww > maxWidgetW) maxWidgetW = ww;
                 }
             }
         };
@@ -729,11 +752,13 @@ private:
         measureSlots(m_vizKnobs);
 
         const float minCell = kKnobSize + kKnobSpacing;
-        const float needed  = maxLabelW + 8.0f;
+        // 8 px of breathing room each side keeps adjacent labels from
+        // visually merging; also covers the value row's wider strings.
+        const float needed  = std::max(maxLabelW + 16.0f, maxWidgetW + 8.0f);
         m_cachedCellW = std::max(minCell, needed);
 
-        m_knobGrid.setCellSize(m_cachedCellW, kKnobSize + 22.0f);
-        if (m_vizKnobGrid) m_vizKnobGrid->setCellSize(m_cachedCellW, kKnobSize + 22.0f);
+        m_knobGrid.setCellSize(m_cachedCellW, kCellHeight);
+        if (m_vizKnobGrid) m_vizKnobGrid->setCellSize(m_cachedCellW, kCellHeight);
     }
 
     void layoutKnobsInGrid(std::vector<ParamSlot>& slots,

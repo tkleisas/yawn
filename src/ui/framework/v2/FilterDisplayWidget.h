@@ -48,7 +48,7 @@ public:
         r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
                           Color{50, 50, 60, 255});
 
-        const float lblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.9 px
+        const float lblFs = theme().metrics.fontSizeSmall;
         static const char* typeNames[] = {"LP", "HP", "BP", "Notch"};
         auto* tm = ctx.textMetrics;
         if (tm)
@@ -56,9 +56,9 @@ public:
                           lblFs, Color{180, 180, 200, 200});
 
         const float px = m_bounds.x + 4;
-        const float py = m_bounds.y + 11;
+        const float py = m_bounds.y + lblFs + 2.0f;
         const float pw = m_bounds.w - 8;
-        const float ph = m_bounds.h - 14;
+        const float ph = m_bounds.h - (lblFs + 4.0f);
         if (pw < 10 || ph < 6) return;
 
         // Log-scale frequency: 20Hz→20kHz mapped to 0..1

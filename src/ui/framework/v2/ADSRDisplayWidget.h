@@ -50,15 +50,15 @@ public:
                           Color{50, 50, 60, 255});
 
         auto* tm = ctx.textMetrics;
-        const float lblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.92 px
+        const float lblFs = theme().metrics.fontSizeSmall;
         if (tm && !m_label.empty())
             tm->drawText(r, m_label, m_bounds.x + 3, m_bounds.y + 1,
                           lblFs, ::yawn::ui::Theme::textDim);
 
         const float px = m_bounds.x + 4;
-        const float py = m_bounds.y + 11;
+        const float py = m_bounds.y + lblFs + 2.0f;
         const float pw = m_bounds.w - 8;
-        const float ph = m_bounds.h - 14;
+        const float ph = m_bounds.h - (lblFs + 4.0f);
         if (pw < 10 || ph < 6) return;
 
         float total = m_attack + m_decay + 0.25f + m_release;

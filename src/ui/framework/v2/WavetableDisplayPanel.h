@@ -43,8 +43,9 @@ public:
 
     void onLayout(Rect bounds, UIContext& ctx) override {
         Widget::onLayout(bounds, ctx);
-        m_waveRect = {bounds.x + 2, bounds.y + 12, bounds.w - 4,
-                      bounds.h - 38};
+        const float top = theme().metrics.fontSizeSmall + 3.0f;
+        m_waveRect = {bounds.x + 2, bounds.y + top, bounds.w - 4,
+                      bounds.h - top - 26.0f};
         m_loadRect = {bounds.x + 4, bounds.y + bounds.h - 22,
                       bounds.w - 8, 18};
     }
@@ -58,7 +59,7 @@ public:
         auto& r = *ctx.renderer;
         auto* tm = ctx.textMetrics;
 
-        const float lblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.92 px
+        const float lblFs = theme().metrics.fontSizeSmall;
 
         r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
                    Color{20, 20, 26, 255});
@@ -116,7 +117,7 @@ public:
                           m_loadRect.h, Color{90, 90, 110, 255});
         if (tm) {
             const char* label = "Load .vwt...";
-            const float fs = 7.0f * (48.0f / 26.0f);
+            const float fs = theme().metrics.fontSizeSmall;
             const float tw = tm->textWidth(label, fs);
             tm->drawText(r, label,
                          m_loadRect.x + (m_loadRect.w - tw) * 0.5f,

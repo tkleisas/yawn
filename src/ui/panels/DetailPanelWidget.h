@@ -628,6 +628,7 @@ public:
         m_scroll.removeAllChildren();
         m_deviceWidgets.clear();
         m_deviceRefs.clear();
+        m_lastParamRevisions.clear();
         // The display-updater lambdas capture raw pointers into the device
         // panels just deleted above; if left in place, the next render's
         // updateParamValues() dereferences (and writes into) freed memory —
@@ -845,6 +846,7 @@ public:
         m_scroll.removeAllChildren();
         m_deviceWidgets.clear();
         m_deviceRefs.clear();
+        m_lastParamRevisions.clear();
         m_displayUpdaters.clear();
         m_drumRackDisplay = nullptr;
         m_drumRackInst    = nullptr;
@@ -1119,6 +1121,7 @@ public:
         m_scroll.removeAllChildren();
         m_deviceWidgets.clear();
         m_deviceRefs.clear();
+        m_lastParamRevisions.clear();
         m_expandStates.clear();
         m_displayUpdaters.clear();
         m_drumRackDisplay = nullptr;
@@ -1537,6 +1540,12 @@ private:
             if (audioEffect) return audioEffect->parameterInfo(i).widgetHint;
             return WidgetHint::Knob;
         }
+        uint32_t paramLayoutRevision() const {
+            if (midiEffect)  return midiEffect->parameterLayoutRevision();
+            if (instrument)  return instrument->parameterLayoutRevision();
+            if (audioEffect) return audioEffect->parameterLayoutRevision();
+            return 0;
+        }
         bool isBypassed() const {
             if (midiEffect)  return midiEffect->bypassed();
             if (instrument)  return instrument->bypassed();
@@ -1764,8 +1773,27 @@ private:
 
     // ── Sync param values from devices each frame ──
     void updateParamValues() {
+        if (m_lastParamRevisions.size() != m_deviceWidgets.size())
+            m_lastParamRevisions.assign(m_deviceWidgets.size(), ~0u);
+
         for (size_t i = 0; i < m_deviceWidgets.size(); ++i) {
             auto& ref = m_deviceRefs[i];
+
+            // Type-style parameters can change the whole schema (label,
+            // range, knob '.' toggle vs step selector). Rebuild just this
+            // device's controls when its revision changes — no chain or
+            // panel rebuild, so the user keeps their scroll position.
+            const uint32_t rev = ref.paramLayoutRevision();
+            if (rev != m_lastParamRevisions[i] &&
+                !m_deviceWidgets[i]->customBody()) {
+                configureDeviceWidget(m_deviceWidgets[i].get(), ref);
+                m_lastParamRevisions[i] = rev;
+                // The strip may already be laid out; the scroll host
+                // caches child sizes, so kick both layers explicitly.
+                m_scroll.invalidate();
+                invalidate();
+            }
+
             int count = ref.paramCount();
             m_deviceWidgets[i]->setBypassed(ref.isBypassed());
             for (int p = 0; p < count; ++p)
@@ -2007,6 +2035,7 @@ private:
     // run before this vector drops the widgets on every rebuild path.
     std::vector<std::unique_ptr<DeviceWidget>> m_deviceWidgets;
     std::vector<DeviceRef>     m_deviceRefs;     // parallel to m_deviceWidgets
+    std::vector<uint32_t>      m_lastParamRevisions; // parallel; schema cache
     std::vector<ExpandState>   m_expandStates;
     std::vector<std::function<void()>> m_displayUpdaters;  // instrument display updaters
 

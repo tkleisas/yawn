@@ -29,6 +29,12 @@ public:
     virtual float getParameter(int index) const = 0;
     virtual void setParameter(int index, float value) = 0;
 
+    // Changes when the parameter *schema* changes (e.g. a Type selector
+    // switches labels/ranges/widget kinds). The detail panel polls this
+    // and rebuilds the device's controls without rebuilding the whole
+    // chain. Static-schema devices leave the default 0.
+    virtual uint32_t parameterLayoutRevision() const { return 0; }
+
     // Identity
     virtual const char* name() const = 0;
     virtual const char* id() const = 0;

@@ -45,7 +45,9 @@ public:
 
     void onLayout(Rect bounds, UIContext& ctx) override {
         Widget::onLayout(bounds, ctx);
-        m_waveRect = {bounds.x + 2, bounds.y + 12, bounds.w - 4, bounds.h - 14};
+        const float top = theme().metrics.fontSizeSmall + 3.0f;
+        m_waveRect = {bounds.x + 2, bounds.y + top, bounds.w - 4,
+                      bounds.h - top - 2.0f};
     }
 
 #ifdef YAWN_TEST_BUILD
@@ -57,7 +59,7 @@ public:
         auto& r = *ctx.renderer;
         auto* tm = ctx.textMetrics;
 
-        const float lblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.92 px
+        const float lblFs = theme().metrics.fontSizeSmall;
 
         r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
                    Color{20, 20, 26, 255});

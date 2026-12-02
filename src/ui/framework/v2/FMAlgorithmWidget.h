@@ -239,7 +239,7 @@ private:
             }
         }
 
-        const float outLblFs = 7.0f * (48.0f / 26.0f);  // ≈ 12.92 px
+        const float outLblFs = theme().metrics.fontSizeSmall;
         if (tm) {
             const float outTw = tm->textWidth("OUT", outLblFs);
             tm->drawText(r, "OUT", areaX + (areaW - outTw) / 2,

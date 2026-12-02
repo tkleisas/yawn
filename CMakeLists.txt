@@ -426,7 +426,9 @@ set(YAWN_CORE_SOURCES
     # Audio effects (implementations split from headers)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/Reverb.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/PlateReverb.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/MultiReverb.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/Delay.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/MultiDelay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/EQ.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/Compressor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/Filter.cpp

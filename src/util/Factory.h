@@ -26,7 +26,9 @@
 #include "effects/AudioEffect.h"
 #include "effects/Reverb.h"
 #include "effects/PlateReverb.h"
+#include "effects/MultiReverb.h"
 #include "effects/Delay.h"
+#include "effects/MultiDelay.h"
 #include "effects/EQ.h"
 #include "effects/Utility.h"
 #include "effects/Compressor.h"
@@ -109,8 +111,12 @@ audioEffectDescriptors() {
             [] { return std::make_unique<effects::Reverb>(); }},
         {"Plate Reverb",      "plate",        "Plate Reverb",        nullptr,
             [] { return std::make_unique<effects::PlateReverb>(); }},
+        {"Multi Reverb",      "multireverb",  "Multi Reverb",        nullptr,
+            [] { return std::make_unique<effects::MultiReverb>(); }},
         {"Delay",             "delay",        "Delay",               nullptr,
             [] { return std::make_unique<effects::Delay>(); }},
+        {"Multi Delay",       "multidelay",   "Multi Delay",         nullptr,
+            [] { return std::make_unique<effects::MultiDelay>(); }},
         {"Utility",           "utility",      "Utility",             nullptr,
             [] { return std::make_unique<effects::Utility>(); }},
         {"EQ",                "eq",           "EQ",                  nullptr,
