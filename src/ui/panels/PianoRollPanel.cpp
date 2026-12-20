@@ -23,14 +23,7 @@ void PianoRollPanel::render(UIContext& ctx) {
     auto& r  = *ctx.renderer;
     auto& tm = *ctx.textMetrics;
 
-    m_px = m_bounds.x; m_py = m_bounds.y; m_pw = m_bounds.w;
-    m_pianoX = m_px + kClipOpsW;
-    m_gx = m_px + kClipOpsW + kPianoW;
-    m_gy = m_py + kHandleHeight + kToolbarH + kRulerH;
-    m_gw = m_pw - kClipOpsW - kPianoW;
-    float velH = m_showVelocityLane ? kVelLaneH : 0.0f;
-    m_gh = m_bounds.h - kHandleHeight - kToolbarH - kRulerH - velH - kScrollbarH;
-    m_velY = m_gy + m_gh;
+    syncGeometry();
 
     // Follow playhead
     if (m_followPlayhead && m_midiPlaying && m_clip) {
@@ -49,7 +42,7 @@ void PianoRollPanel::render(UIContext& ctx) {
 
     r.pushClip(m_px, m_py, m_pw, m_animatedHeight);
 
-    r.drawRect(m_px, m_py, m_pw, m_bounds.h, Color{30, 30, 33});
+    r.drawRect(m_px, m_py, m_pw, m_bounds.h, theme().palette.background);
 
     // Resize handle strip — same hover/drag states as the ContentGrid
     // divider (brighten on hover, accent while dragging), plus a
@@ -104,6 +97,7 @@ void PianoRollPanel::render(UIContext& ctx) {
 
 bool PianoRollPanel::onMouseDown(MouseEvent& e) {
     if (!m_open || !m_clip) return false;
+    syncGeometry();
     float mx = e.x, my = e.y;
     if (!inPanel(mx, my)) return false;
 
@@ -194,14 +188,34 @@ bool PianoRollPanel::onMouseDown(MouseEvent& e) {
     m_dragStartX = mx;
     m_dragStartY = my;
 
+    const bool ctrl  = (e.modifiers & ModifierKey::Ctrl) != 0;
+    const bool shift = (e.modifiers & ModifierKey::Shift) != 0 || isShiftHeld();
+
+    // Right-click on a note deletes it immediately (FL Studio workflow).
+    if (e.button == MouseButton::Right) {
+        int hit = noteAt(mx, my);
+        if (hit >= 0) deleteNote(hit);
+        return true;
+    }
+
     if (m_tool == Tool::Draw) {
         int hit = noteAt(mx, my);
         if (hit >= 0) {
-            m_selectedNotes = {hit};
-            if (nearRightEdge(mx, hit)) {
+            if (e.clickCount >= 2 && !ctrl && !shift) {
+                deleteNote(hit);
+                return true;
+            }
+            if (shift) {
+                if (m_selectedNotes.count(hit)) m_selectedNotes.erase(hit);
+                else                            m_selectedNotes.insert(hit);
+            } else if (!m_selectedNotes.count(hit)) {
+                m_selectedNotes = {hit};
+            }
+            if (nearRightEdge(mx, hit) && m_selectedNotes.size() == 1 && !ctrl) {
                 startResize(hit);
                 captureMouse();
-            } else {
+            } else if (!m_selectedNotes.empty()) {
+                if (ctrl) hit = cloneSelectionInPlace(hit);
                 startMove(hit);
                 captureMouse();
             }
@@ -213,7 +227,6 @@ bool PianoRollPanel::onMouseDown(MouseEvent& e) {
     } else if (m_tool == Tool::Select) {
         int hit = noteAt(mx, my);
         if (hit >= 0) {
-            bool shift = isShiftHeld();
             if (shift) {
                 if (m_selectedNotes.count(hit))
                     m_selectedNotes.erase(hit);
@@ -223,18 +236,24 @@ bool PianoRollPanel::onMouseDown(MouseEvent& e) {
                 if (!m_selectedNotes.count(hit))
                     m_selectedNotes = {hit};
             }
-            if (nearRightEdge(mx, hit) && m_selectedNotes.size() == 1) {
+            if (nearRightEdge(mx, hit) && m_selectedNotes.size() == 1 && !ctrl) {
                 startResize(hit);
                 captureMouse();
             } else if (!m_selectedNotes.empty()) {
+                if (ctrl) hit = cloneSelectionInPlace(hit);
                 startMove(hit);
                 captureMouse();
             }
+        } else if (e.clickCount >= 2) {
+            // Double-click empty cell in Select mode creates a note (Ableton style).
+            createNote(beat, pitch);
+            m_dragMode = Drag::DrawLen;
+            captureMouse();
         } else {
-            if (!isShiftHeld())
+            if (!shift)
                 m_selectedNotes.clear();
             m_rubberBanding = true;
-            m_rubberShiftHeld = isShiftHeld();
+            m_rubberShiftHeld = shift;
             m_rubberStartX = mx; m_rubberStartY = my;
             m_rubberEndX = mx;   m_rubberEndY = my;
             m_dragMode = Drag::RubberBand;
@@ -376,10 +395,11 @@ bool PianoRollPanel::onMouseMove(MouseMoveEvent& e) {
         int slotDelta = 0;
         int pitchDelta = 0;
         if (m_drumMode) {
-            int curSlot = (kNumDrumRows - 1) -
-                static_cast<int>((my - m_gy + m_scrollY) / m_rowH);
-            int origSlot = (kNumDrumRows - 1) -
-                static_cast<int>((m_dragStartY - m_gy + m_scrollY) / m_rowH);
+            const int rows = drumRowCount();
+            int curSlot = (rows - 1) -
+                static_cast<int>(std::floor((my - m_gy + m_scrollY) / m_rowH));
+            int origSlot = (rows - 1) -
+                static_cast<int>(std::floor((m_dragStartY - m_gy + m_scrollY) / m_rowH));
             slotDelta = curSlot - origSlot;
         } else {
             pitchDelta = yToPitch(my) - yToPitch(m_dragStartY);
@@ -393,7 +413,7 @@ bool PianoRollPanel::onMouseMove(MouseMoveEvent& e) {
                     int origSlot = pitchToDrumSlot(m_origPositions[i].pitch);
                     if (origSlot >= 0) {
                         int newSlot = std::clamp(origSlot + slotDelta,
-                                                  0, kNumDrumRows - 1);
+                                                  0, drumRowCount() - 1);
                         n.pitch = static_cast<uint8_t>(drumSlotToPitch(newSlot));
                     }
                 } else {
@@ -769,19 +789,17 @@ void PianoRollPanel::renderToolbar(UIContext& ctx) {
 }
 
 void PianoRollPanel::renderPianoKeys(::yawn::ui::Renderer2D& r, TextMetrics& /*tm*/) {
+    const auto& pal = theme().palette;
     if (m_drumMode) {
-        // Drum mode — 8 rows, slot 0 (Kick) at the bottom. We draw
-        // alternating shades so adjacent rows are easy to tell apart;
-        // the alternation isn't tied to "black/white" semantics since
-        // none of the drum notes share an octave structure.
-        for (int s = 0; s < kNumDrumRows; ++s) {
-            float y = pitchToY(kDrumNotes[s]);
+        const int rows = drumRowCount();
+        for (int s = 0; s < rows; ++s) {
+            float y = pitchToY(drumSlotToPitch(s));
             if (y + m_rowH < m_gy || y > m_gy + m_gh) continue;
-            Color bg = (s & 1) ? Color{55, 55, 62} : Color{72, 72, 80};
+            Color bg = (s & 1) ? pal.panelBg : pal.surface;
             r.drawRect(m_pianoX, y, kPianoW, m_rowH, bg);
-            r.drawRect(m_pianoX, y + m_rowH - 1, kPianoW, 1, Color{30, 30, 35});
+            r.drawRect(m_pianoX, y + m_rowH - 1, kPianoW, 1, pal.borderSubtle);
         }
-        r.drawRect(m_pianoX + kPianoW - 1, m_gy, 1, m_gh, Color{70, 70, 75});
+        r.drawRect(m_pianoX + kPianoW - 1, m_gy, 1, m_gh, pal.border);
         return;
     }
     for (int p = 127; p >= 0; --p) {
@@ -801,17 +819,18 @@ void PianoRollPanel::renderPianoKeyLabels(::yawn::ui::Renderer2D& r, TextMetrics
     const float fs = theme().metrics.fontSizeSmall;
     const float textH = fs;
     if (m_drumMode) {
-        // Each drum row gets its name as the label. Rows are tall
-        // enough by default (24 px) for the small theme font to fit
-        // comfortably with a couple of pixels of padding.
-        for (int s = 0; s < kNumDrumRows; ++s) {
-            float y = pitchToY(kDrumNotes[s]);
+        const int rows = drumRowCount();
+        const float lh = tm.lineHeight(fs);
+        for (int s = 0; s < rows; ++s) {
+            float y = pitchToY(drumSlotToPitch(s));
             if (y + m_rowH < m_gy || y > m_gy + m_gh) continue;
-            const char* lbl = kDrumLabels[s];
-            float textY = std::clamp(y + (m_rowH - textH) * 0.5f - 1.0f,
+            const char* lbl = drumRowLabel(s);
+            float textY = std::clamp(y + (m_rowH - lh) * 0.5f - lh * 0.14f,
                                       m_gy, m_gy + m_gh - textH);
+            r.pushClip(m_pianoX + 2, m_gy, kPianoW - 4, m_gh);
             tm.drawText(r, lbl, m_pianoX + 4, textY, fs,
-                         Color{220, 220, 225, 255});
+                         theme().palette.textPrimary);
+            r.popClip();
         }
         return;
     }
@@ -831,16 +850,15 @@ void PianoRollPanel::renderPianoKeyLabels(::yawn::ui::Renderer2D& r, TextMetrics
 }
 
 void PianoRollPanel::renderGrid(::yawn::ui::Renderer2D& r) {
+    const auto& pal = theme().palette;
     if (m_drumMode) {
-        // Drum mode: 8 alternating-shade rows. No octave / black-key
-        // accenting — just a clean striped grid that lines up with
-        // the labelled drum-name keys to the left.
-        for (int s = 0; s < kNumDrumRows; ++s) {
-            float y = pitchToY(kDrumNotes[s]);
+        const int rows = drumRowCount();
+        for (int s = 0; s < rows; ++s) {
+            float y = pitchToY(drumSlotToPitch(s));
             if (y + m_rowH < m_gy || y > m_gy + m_gh) continue;
-            Color bg = (s & 1) ? Color{32, 32, 36} : Color{38, 38, 42};
+            Color bg = (s & 1) ? pal.background : pal.controlBg;
             r.drawRect(m_gx, y, m_gw, m_rowH, bg);
-            r.drawRect(m_gx, y + m_rowH - 1, m_gw, 1, Color{45, 45, 50});
+            r.drawRect(m_gx, y + m_rowH - 1, m_gw, 1, pal.borderSubtle);
         }
     } else {
     for (int p = 127; p >= 0; --p) {
@@ -848,12 +866,12 @@ void PianoRollPanel::renderGrid(::yawn::ui::Renderer2D& r) {
         if (y + m_rowH < m_gy || y > m_gy + m_gh) continue;
 
         Color bg;
-        if (p % 12 == 0) bg = Color{42, 42, 48};
-        else if (isBlack(p)) bg = Color{30, 30, 34};
-        else bg = Color{38, 38, 42};
+        if (p % 12 == 0) bg = pal.surface;
+        else if (isBlack(p)) bg = pal.background;
+        else bg = pal.controlBg;
 
         r.drawRect(m_gx, y, m_gw, m_rowH, bg);
-        Color lineC = (p % 12 == 0) ? Color{55, 55, 62} : Color{45, 45, 50};
+        Color lineC = (p % 12 == 0) ? pal.border : pal.borderSubtle;
         r.drawRect(m_gx, y + m_rowH - 1, m_gw, 1, lineC);
     }
     }
@@ -906,12 +924,12 @@ void PianoRollPanel::renderNotes(::yawn::ui::Renderer2D& r) {
         uint8_t alpha = static_cast<uint8_t>(140 + velFrac * 115);
         Color noteCol = trackCol.withAlpha(alpha);
 
-        r.drawRect(x, y + 1, std::max(2.0f, w), h - 2, noteCol);
-
-        if (m_selectedNotes.count(i)) {
-            r.drawRectOutline(x, y + 1, std::max(2.0f, w), h - 2,
-                              Color{255, 255, 255}, 1.5f);
-        }
+        const bool sel = m_selectedNotes.count(i) > 0;
+        const float nw = std::max(3.0f, w);
+        const float nh = std::max(3.0f, h - 2.0f);
+        const Color brdCol = sel ? Color{255, 255, 255, 255}
+                                 : Color::lerp(noteCol, theme().palette.background, 0.45f);
+        r.drawRoundedRectWithBorder(x, y + 1.0f, nw, nh, 3.0f, noteCol, brdCol, sel ? 1.5f : 1.0f);
     }
 }
 

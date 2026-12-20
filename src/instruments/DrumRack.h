@@ -103,6 +103,7 @@ public:
         // pos <= endFrameI for reverse).
         int    endFrameI = 0;
         float  velocity  = 1.0f;
+        std::string sampleName;
     };
 
     void init(double sampleRate, int maxBlockSize) override;
@@ -192,6 +193,12 @@ public:
     const Pad& pad(int note) const { return m_pads[note & 0x7F]; }
 
     // Selected pad for UI editing
+    void setPadName(int note, std::string n) { if (note >= 0 && note < kNumPads) m_pads[note].sampleName = std::move(n); }
+    const std::string& padName(int note) const {
+        static const std::string kEmpty;
+        return (note >= 0 && note < kNumPads) ? m_pads[note].sampleName : kEmpty;
+    }
+
     int  selectedPad() const { return m_selectedPad; }
     void setSelectedPad(int note) { m_selectedPad = std::clamp(note, 0, kNumPads - 1); }
 

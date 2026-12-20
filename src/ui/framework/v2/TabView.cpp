@@ -159,9 +159,9 @@ void TabView::setTabStripHeight(float px) {
 }
 
 float TabView::tabStripHeight() const {
-    return (m_stripHeight > 0.0f)
-        ? m_stripHeight
-        : theme().metrics.controlHeight + 4.0f;
+    if (m_stripHeight > 0.0f) return m_stripHeight;
+    const auto& m = theme().metrics;
+    return std::max(m.controlHeight + 4.0f, m.fontSize + 14.0f);
 }
 
 void TabView::setTabMinWidth(float px) {

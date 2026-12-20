@@ -41,9 +41,27 @@ void Multisampler::process(float* buffer, int numFrames, int numChannels,
             noteOn(msg.note, msg.velocity, msg.channel, velXfade, snap);
         else if (msg.isNoteOff())
             noteOff(msg.note, msg.channel);
-        else if (msg.isCC() && msg.ccNumber == 123)
+        else if (msg.isCC() && msg.ccNumber == 123) {
             for (auto& v : m_voices) if (v.active) v.ampEnv.gate(false);
+        } else if (msg.isCC() && msg.ccNumber == 1) {
+            m_modWheel = static_cast<float>(msg.value >> 25) / 127.0f;
+        }
     }
+
+    const int filterType = std::clamp(static_cast<int>(std::round(m_params[kFilterType])), 0, 2);
+    const auto lfoShape = static_cast<ModLfoShape>(
+        std::clamp(static_cast<int>(std::round(m_params[kLfoShape])), 0, 4));
+    const float lfoRate = m_params[kLfoRate];
+    const float lfoVal  = m_lfo.process(m_sampleRate / std::max(1, numFrames), lfoRate, lfoShape);
+
+    const std::array<ModSlot, 2> modSlots{{
+        {static_cast<ModSource>(std::clamp((int)std::round(m_params[kModSrc1]), 0, 5)),
+         static_cast<ModTarget>(std::clamp((int)std::round(m_params[kModDst1]), 0, 5)),
+         m_params[kModAmt1]},
+        {static_cast<ModSource>(std::clamp((int)std::round(m_params[kModSrc2]), 0, 5)),
+         static_cast<ModTarget>(std::clamp((int)std::round(m_params[kModDst2]), 0, 5)),
+         m_params[kModAmt2]},
+    }};
 
     for (int s = 0; s < numFrames; ++s) {
         float mixL = 0.0f, mixR = 0.0f;
@@ -55,18 +73,34 @@ void Multisampler::process(float* buffer, int numFrames, int numChannels,
             float filtE = v.filtEnv.process();
             if (v.ampEnv.isIdle()) { v.active = false; v.zone.reset(); continue; }
 
-            // Read sample from zone
+            ModInputs modIn{};
+            modIn.lfo      = lfoVal;
+            modIn.velocity = v.velocity;
+            modIn.keytrack = std::clamp((static_cast<float>(v.note) - 60.0f) / 48.0f, -1.0f, 1.0f);
+            modIn.modWheel = m_modWheel;
+            modIn.env      = filtE;
+            const ModOutputs mod = evalModMatrix(modSlots, modIn);
+
+            // Read sample from zone (with optional pitch modulation)
+            const double savedSpeed = v.playSpeed;
+            if (mod.pitchSemi != 0.0f) {
+                v.playSpeed *= std::pow(2.0, static_cast<double>(mod.pitchSemi) / 12.0);
+            }
             float samp = readZoneSample(v);
+            v.playSpeed = savedSpeed;
             if (!v.active) continue; // readZoneSample deactivates if past end
 
-            samp *= v.velocity * v.zoneVolume * ampE;
+            const float ampMod = std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+            samp *= v.velocity * v.zoneVolume * ampE * ampMod;
 
-            // SVF filter
-            float cutHz = filterCut + filtEnvAmt * filtE;
+            // Multimode TPT SVF filter (LP / HP / BP)
+            const float modCutNorm = std::clamp(m_params[kFilterCutoff] + mod.cutoff, 0.0f, 1.0f);
+            float cutHz = cutoffNormToHz(modCutNorm) + filtEnvAmt * filtE;
             cutHz = std::clamp(cutHz, 20.0f, static_cast<float>(m_sampleRate) * 0.49f);
             float cutNorm = cutHz / static_cast<float>(m_sampleRate);
             float g = std::tan(3.14159265f * std::clamp(cutNorm, 0.001f, 0.499f));
-            float k = 2.0f - 2.0f * std::clamp(filterReso, 0.0f, 0.95f);
+            float effReso = std::clamp(filterReso + mod.resonance, 0.0f, 0.95f);
+            float k = 2.0f - 2.0f * effReso;
             float a1 = 1.0f / (1.0f + g * (g + k));
             float a2 = g * a1;
             float a3 = g * a2;
@@ -76,11 +110,16 @@ void Multisampler::process(float* buffer, int numFrames, int numChannels,
             float v2 = v.filterIc[1] + a2 * v.filterIc[0] + a3 * v3;
             v.filterIc[0] = 2.0f * v1 - v.filterIc[0];
             v.filterIc[1] = 2.0f * v2 - v.filterIc[1];
-            float filtered = (filterCut < 19999.0f) ? v2 : samp;
+            float filtered = v2;
+            if (filterType == 1)      filtered = samp - k * v1 - v2; // HP
+            else if (filterType == 2) filtered = v1;                 // BP
+            else if (filterCut >= 19999.0f && mod.cutoff == 0.0f && filtEnvAmt == 0.0f)
+                filtered = samp;
 
-            // Pan
-            float panL = std::cos((v.zonePan * 0.5f + 0.5f) * 1.5707963f);
-            float panR = std::sin((v.zonePan * 0.5f + 0.5f) * 1.5707963f);
+            // Pan (with mod offset)
+            const float effPan = std::clamp(v.zonePan + mod.pan, -1.0f, 1.0f);
+            float panL = std::cos((effPan * 0.5f + 0.5f) * 1.5707963f);
+            float panR = std::sin((effPan * 0.5f + 0.5f) * 1.5707963f);
             mixL += filtered * panL;
             mixR += filtered * panR;
         }

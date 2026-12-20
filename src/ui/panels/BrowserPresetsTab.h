@@ -247,21 +247,22 @@ public:
             auto& entry = m_entries[idx];
             float ry = listY + i * rowH;
 
+            const auto& pal = theme().palette;
             if (entry.isHeader) {
-                r.drawRect(x, ry, w, rowH, Color{38, 38, 44, 255});
-                r.drawRect(x, ry + rowH - 1, w, 1, Color{55, 55, 62, 255});
+                r.drawRect(x, ry, w, rowH, pal.surface);
+                r.drawRect(x, ry + rowH - 1, w, 1, pal.borderSubtle);
                 float textY = ry + (rowH - lh) * 0.5f;
                 tm.drawText(r, entry.deviceName, x + 8, textY, fs,
-                            Color{140, 170, 210, 255});
+                            pal.accent);
             } else {
                 if (idx == m_selectedIndex)
-                    r.drawRect(x, ry, w, rowH, Color{50, 60, 80, 255});
+                    r.drawRoundedRectAA(x + 2, ry + 1, w - 4, rowH - 2, 3.0f, pal.accentActive);
                 else if (i % 2 == 1)
-                    r.drawRect(x, ry, w, rowH, Color{36, 36, 40, 255});
+                    r.drawRect(x, ry, w, rowH, pal.controlBg);
 
                 float textY = ry + (rowH - lh) * 0.5f;
                 tm.drawText(r, entry.name, x + 16, textY, fs,
-                            ::yawn::ui::Theme::textPrimary);
+                            pal.textPrimary);
 
                 if (!entry.genre.empty() || !entry.instrument.empty()) {
                     std::string tags;
@@ -272,7 +273,7 @@ public:
                     }
                     float tw = tm.textWidth(tags, fsSmall);
                     tm.drawText(r, tags, x + w - tw - 8, textY, fsSmall,
-                                ::yawn::ui::Theme::textDim);
+                                pal.textSecondary);
                 }
             }
         }
@@ -284,7 +285,7 @@ public:
             float thumbH = std::max(8.0f, sbH * thumbFrac);
             float scrollFrac = (maxScroll > 0) ? static_cast<float>(m_scrollOffset) / maxScroll : 0.0f;
             float thumbY = listY + scrollFrac * (sbH - thumbH);
-            r.drawRect(x + w - 4, thumbY, 3, thumbH, Color{80, 80, 90, 255});
+            r.drawRoundedRectAA(x + w - 5, thumbY, 4, thumbH, 2.0f, theme().palette.border);
         }
 
         r.popClip();

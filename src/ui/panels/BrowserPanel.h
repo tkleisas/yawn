@@ -175,7 +175,8 @@ protected:
         float x = m_bounds.x, y = m_bounds.y, w = m_bounds.w;
 
         // Tab bar click
-        if (my >= y && my < y + kTabH) {
+        const float tabH = tabBarHeight();
+        if (my >= y && my < y + tabH) {
             float tx = x + 2.0f;
             for (int i = 0; i < static_cast<int>(Tab::COUNT); ++i) {
                 float tw = m_tabWidths[i];
@@ -190,7 +191,7 @@ protected:
 
         // MIDI tab: toolbar buttons + filter checkboxes
         if (m_activeTab == Tab::Midi && m_midiMonitor) {
-            float toolY = y + kTabH + 2.0f;
+            float toolY = y + tabH + 2.0f;
             float toolH = 18.0f;
             float btnW = 42.0f;
             float bx = x + w - btnW - 4.0f;
@@ -398,34 +399,45 @@ public:
         float x = m_bounds.x, y = m_bounds.y;
         float w = m_bounds.w, h = m_bounds.h;
 
-        r.drawRect(x, y, w, h, Color{32, 32, 36});
+        const auto& pal = theme().palette;
+        const auto& met = theme().metrics;
+        const float tabH = tabBarHeight();
 
-        // ── Tab bar ──
-        r.drawRect(x, y, w, kTabH, Color{38, 38, 42});
-        r.drawRect(x, y + kTabH - 1, w, 1, ::yawn::ui::Theme::clipSlotBorder);
+        r.drawRect(x, y, w, h, pal.panelBg);
 
-        // Tab font — use theme metrics so it tracks the UI font-scale
-        // preference like the rest of the v2 chrome.
-        const float tabFontSize = theme().metrics.fontSize;
+        // ── Tab bar (Bokontep pill tabs) ──
+        r.drawRect(x, y, w, tabH, pal.background);
+        r.drawRect(x, y + tabH - 1, w, 1, pal.borderSubtle);
+
+        // Tab font — use fontSizeSmall so all 6 tabs fit cleanly with
+        // comfortable vertical padding inside the pill.
+        const float tabFontSize = met.fontSizeSmall;
+        const float tabLh = tm.lineHeight(tabFontSize);
         static const char* tabNames[] = {"Files", "Presets", "Loops", "Models", "Clip", "MIDI"};
         // Compute tab widths from text
         for (int i = 0; i < static_cast<int>(Tab::COUNT); ++i)
             m_tabWidths[i] = tm.textWidth(tabNames[i], tabFontSize) + kTabPad;
-        float tx = x + 2.0f;
+        float tx = x + 3.0f;
+        const float pillY = y + 3.0f;
+        const float pillH = tabH - 6.0f;
+        const float textY = pillY + (pillH - tabLh) * 0.5f - tabLh * 0.14f;
         for (int i = 0; i < static_cast<int>(Tab::COUNT); ++i) {
             float tw = m_tabWidths[i];
             bool active = (static_cast<Tab>(i) == m_activeTab);
-            if (active)
-                r.drawRect(tx, y + 2, tw, kTabH - 3, Color{50, 50, 56});
-            tm.drawText(r, tabNames[i], tx + kTabPad * 0.5f, y + 5, tabFontSize,
-                       active ? ::yawn::ui::Theme::textPrimary
-                              : ::yawn::ui::Theme::textDim);
+            if (active) {
+                r.drawRoundedRectWithBorder(
+                    tx + 1.0f, pillY, tw - 2.0f, pillH,
+                    4.0f, pal.accentActive, pal.accent, 1.0f);
+            }
+            const float labelW = tm.textWidth(tabNames[i], tabFontSize);
+            tm.drawText(r, tabNames[i], tx + (tw - labelW) * 0.5f, textY, tabFontSize,
+                       active ? pal.textPrimary : pal.textSecondary);
             tx += tw;
         }
 
         // ── Tab content ──
-        float bodyY = y + kTabH;
-        float bodyH = h - kTabH;
+        float bodyY = y + tabH;
+        float bodyH = h - tabH;
         r.pushClip(x, bodyY, w, bodyH);
 
         switch (m_activeTab) {
@@ -467,7 +479,10 @@ public:
     }
 
 private:
-    static constexpr float kTabH = 24.0f;
+    static float tabBarHeight() {
+        return std::max(28.0f, theme().metrics.fontSizeSmall + 12.0f);
+    }
+    static constexpr float kTabH = 28.0f;
     static constexpr float kTabPad = 16.0f; // horizontal padding per tab
 
     Tab m_activeTab = Tab::Files;

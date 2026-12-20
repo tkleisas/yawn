@@ -61,14 +61,14 @@ public:
 
         const float lblFs = theme().metrics.fontSizeSmall;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{20, 20, 26, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         if (tm)
-            tm->drawText(r, "GRAINS", m_bounds.x + 3, m_bounds.y + 1,
-                          lblFs, ::yawn::ui::Theme::textDim);
+            tm->drawText(r, "GRAINS", m_bounds.x + 5, m_bounds.y + 1,
+                          lblFs, pal.accent);
 
         const float px = m_waveRect.x, py = m_waveRect.y;
         const float pw = m_waveRect.w, ph = m_waveRect.h;

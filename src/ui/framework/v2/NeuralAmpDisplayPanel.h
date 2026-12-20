@@ -77,10 +77,10 @@ public:
         auto& r = *ctx.renderer;
         auto* tm = ctx.textMetrics;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{18, 18, 24, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         const float pad = 6.0f;
         const float fs  = 9.0f * (48.0f / 26.0f);
@@ -88,35 +88,30 @@ public:
 
         if (tm)
             tm->drawText(r, "NAM", m_bounds.x + pad, m_bounds.y + 4,
-                          titleFs, Color{180, 180, 200, 255});
+                          titleFs, pal.accent);
 
         // ── "Lite" CPU-saver toggle (title row, right-aligned) ──
-        // Maps to nam::SlimmableModel::SetSlimmableSize (0 = lite, 1 =
-        // full). Greyed/disabled when the loaded model isn't slimmable
-        // (every A1 capture); amber when Lite is active.
         {
             const float lw = 50.0f;
             m_liteBtnRect = { m_bounds.x + m_bounds.w - lw - pad,
                               m_bounds.y + 4, lw, titleFs };
             Color bg, outline, txt;
             if (!m_liteEnabled) {
-                bg = Color{28, 28, 34, 255};
-                outline = Color{55, 55, 64, 255};
-                txt = Color{105, 105, 118, 255};
+                bg = pal.background;
+                outline = pal.borderSubtle;
+                txt = pal.textDim;
             } else if (m_lite) {
-                bg = Color{92, 70, 26, 255};
-                outline = Color{210, 165, 70, 255};
-                txt = Color{255, 224, 150, 255};
+                bg = pal.accentActive;
+                outline = pal.accent;
+                txt = pal.textPrimary;
             } else {
-                bg = m_liteBtnHover ? Color{55, 55, 70, 255}
-                                    : Color{40, 40, 50, 255};
-                outline = Color{90, 90, 110, 255};
-                txt = Color{215, 215, 228, 255};
+                bg = m_liteBtnHover ? pal.controlHover : pal.surface;
+                outline = pal.border;
+                txt = pal.textSecondary;
             }
-            r.drawRect(m_liteBtnRect.x, m_liteBtnRect.y,
-                        m_liteBtnRect.w, m_liteBtnRect.h, bg);
-            r.drawRectOutline(m_liteBtnRect.x, m_liteBtnRect.y,
-                               m_liteBtnRect.w, m_liteBtnRect.h, outline);
+            r.drawRoundedRectWithBorder(
+                m_liteBtnRect.x, m_liteBtnRect.y,
+                m_liteBtnRect.w, m_liteBtnRect.h, 4.0f, bg, outline, 1.0f);
             if (tm) {
                 const float bfs = 9.0f * (48.0f / 26.0f);
                 const float tw  = tm->textWidth("Lite", bfs);

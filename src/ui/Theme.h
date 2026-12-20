@@ -24,43 +24,46 @@ struct Color {
 };
 
 namespace Theme {
+    // Runtime-synced color tokens — kept in lockstep with fw2::theme().palette
+    // by fw2::setTheme() so legacy Theme:: call sites automatically reflect
+    // runtime theme swaps.
     // Background
-    inline constexpr Color background       {30, 30, 33};
-    inline constexpr Color panelBg          {40, 40, 43};
-    inline constexpr Color trackHeaderBg    {50, 50, 55};
-    inline constexpr Color sceneLabelBg     {42, 42, 46};
+    inline Color background       {30, 30, 33};
+    inline Color panelBg          {40, 40, 43};
+    inline Color trackHeaderBg    {50, 50, 55};
+    inline Color sceneLabelBg     {42, 42, 46};
 
     // Clip slots
-    inline constexpr Color clipSlotEmpty    {38, 38, 41};
-    inline constexpr Color clipSlotHover    {55, 55, 60};
-    inline constexpr Color clipSlotBorder   {60, 60, 65};
+    inline Color clipSlotEmpty    {38, 38, 41};
+    inline Color clipSlotHover    {55, 55, 60};
+    inline Color clipSlotBorder   {60, 60, 65};
 
     // State colors
-    inline constexpr Color playing          {80, 230, 80};
-    inline constexpr Color queued           {255, 200, 50};
-    inline constexpr Color stopped          {160, 160, 160};
-    inline constexpr Color recording        {255, 60, 60};
+    inline Color playing          {80, 230, 80};
+    inline Color queued           {255, 200, 50};
+    inline Color stopped          {160, 160, 160};
+    inline Color recording        {255, 60, 60};
 
     // Transport bar
-    inline constexpr Color transportBg      {35, 35, 38};
-    inline constexpr Color transportText    {200, 200, 200};
-    inline constexpr Color transportAccent  {255, 165, 0};
+    inline Color transportBg      {35, 35, 38};
+    inline Color transportText    {200, 200, 200};
+    inline Color transportAccent  {255, 165, 0};
 
     // Controls
-    inline constexpr Color controlBg        {40, 40, 43};
-    inline constexpr Color controlHover     {65, 65, 75};
-    inline constexpr Color controlActive    {80, 80, 85};
-    inline constexpr Color controlBorder    {70, 70, 75};
-    inline constexpr Color toggleOffBg      {50, 50, 53};
-    inline constexpr Color toggleOffHover   {58, 58, 62};
+    inline Color controlBg        {40, 40, 43};
+    inline Color controlHover     {65, 65, 75};
+    inline Color controlActive    {80, 80, 85};
+    inline Color controlBorder    {70, 70, 75};
+    inline Color toggleOffBg      {50, 50, 53};
+    inline Color toggleOffHover   {58, 58, 62};
 
     // Text
-    inline constexpr Color textPrimary      {220, 220, 220};
-    inline constexpr Color textSecondary    {140, 140, 145};
-    inline constexpr Color textDim          {90, 90, 95};
+    inline Color textPrimary      {220, 220, 220};
+    inline Color textSecondary    {140, 140, 145};
+    inline Color textDim          {90, 90, 95};
 
     // Track colors (assigned round-robin)
-    inline constexpr Color trackColors[] = {
+    inline Color trackColors[] = {
         {255, 120,  50},  // orange
         {100, 180, 255},  // blue
         {120, 220, 100},  // green

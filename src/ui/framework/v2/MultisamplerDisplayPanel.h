@@ -299,12 +299,13 @@ public:
         auto* tm = ctx.textMetrics;
 
         const auto& b = m_bounds;
-        r.drawRect(b.x, b.y, b.w, b.h, Color{30, 30, 35, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(b.x, b.y, b.w, b.h, 5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         // ── Toolbar background ──
-        r.drawRect(m_toolbarRect.x, m_toolbarRect.y,
-                   m_toolbarRect.w, m_toolbarRect.h,
-                   Color{38, 38, 44, 255});
+        r.drawRoundedRectAA(m_toolbarRect.x + 1, m_toolbarRect.y + 1,
+                            m_toolbarRect.w - 2, m_toolbarRect.h - 2,
+                            4.0f, pal.surface);
         m_autoSampleBtn.render(ctx);
         m_removeZoneBtn.setVisible(m_selected >= 0);
         if (m_removeZoneBtn.isVisible()) m_removeZoneBtn.render(ctx);
@@ -318,7 +319,7 @@ public:
             tm->drawText(r, buf,
                          m_mapToggleBtn.bounds().x - 64,
                          m_toolbarRect.y + 4, kFsLabel,
-                         Color{180, 180, 180, 255});
+                         pal.accent);
         }
 
         // ── Zone list ──
@@ -328,23 +329,21 @@ public:
         if (m_selected >= 0 && m_selected < static_cast<int>(m_zones.size())) {
             renderEditor(ctx);
         } else if (tm) {
-            // Fill the editor area so the empty-state isn't drawn over
-            // a flat scrim — gives the prompt some visual weight.
-            r.drawRect(m_editorRect.x, m_editorRect.y,
-                       m_editorRect.w, m_editorRect.h,
-                       Color{32, 32, 36, 255});
+            r.drawRoundedRectWithBorder(m_editorRect.x, m_editorRect.y,
+                                        m_editorRect.w, m_editorRect.h,
+                                        4.0f, pal.panelBg, pal.borderSubtle, 1.0f);
             tm->drawText(r, "No zone selected",
                          m_editorRect.x + 8, m_editorRect.y + 8,
-                         kFsLabel, Color{170, 170, 175, 255});
+                         kFsLabel, pal.textPrimary);
             if (m_zones.empty()) {
                 tm->drawText(r,
                              "Drop a sample on the panel,",
                              m_editorRect.x + 8, m_editorRect.y + 32,
-                             kFsLabel, Color{150, 150, 155, 255});
+                             kFsLabel, pal.textSecondary);
                 tm->drawText(r,
                              "or click Auto-Sample…",
                              m_editorRect.x + 8, m_editorRect.y + 52,
-                             kFsLabel, Color{150, 150, 155, 255});
+                             kFsLabel, pal.textSecondary);
             }
         }
 

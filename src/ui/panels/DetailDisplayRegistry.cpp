@@ -25,6 +25,7 @@
 #include "instruments/DrawbarOrgan.h"
 #include "instruments/ElectricPiano.h"
 #include "instruments/PolivoksSynth.h"
+#include "instruments/BokontepPiano.h"
 #include "effects/SplineEQ.h"
 #include "effects/ConvolutionReverb.h"
 #include "effects/NeuralAmp.h"
@@ -48,6 +49,7 @@
 #include "ui/framework/v2/FilterDisplayWidget.h"
 #include "ui/framework/v2/LFODisplayWidget.h"
 #include "ui/framework/v2/PolivoksPanel.h"
+#include "ui/framework/v2/BokontepPianoPanel.h"
 
 #include <cmath>
 
@@ -125,6 +127,34 @@ DeviceDisplaySetup buildPolivoks(const DisplayBuildArgs&, instruments::Instrumen
     return out;
 }
 
+DeviceDisplaySetup buildBokontepPiano(const DisplayBuildArgs&, instruments::Instrument* inst) {
+    DeviceDisplaySetup out;
+    auto* disp = new BokontepPianoDisplayWidget();
+    out.config.display = disp;
+    out.config.displayWidth = 220;
+    out.config.sections = {
+        {"VOICING",   {0, 1, 2, 3, 4, 5, 6, 7}},
+        {"ENCLOSURE", {8, 9, 10, 11, 12}},
+        {"SURREAL",   {13, 14, 15, 16, 17, 18, 19}},
+    };
+    auto* piano = dynamic_cast<instruments::BokontepPiano*>(inst);
+    out.updater = [disp, piano]() {
+        if (!piano) return;
+        std::array<float, 24> bands{};
+        piano->fillSympatheticBands(bands);
+        disp->updateState(
+            piano->getParameter(instruments::BokontepPiano::kModel) >= 0.5f,
+            static_cast<int>(std::round(piano->getParameter(instruments::BokontepPiano::kExciterMode))),
+            piano->getParameter(instruments::BokontepPiano::kStrikePos),
+            piano->getParameter(instruments::BokontepPiano::kLidPos),
+            piano->activeVoices(),
+            piano->sustainAmount(),
+            piano->outputLevel(),
+            bands);
+    };
+    return out;
+}
+
 DeviceDisplaySetup buildSubSynth(const DisplayBuildArgs&, instruments::Instrument* inst) {
     DeviceDisplaySetup out;
     auto* panel = new SubSynthDisplayPanel();
@@ -162,12 +192,19 @@ DeviceDisplaySetup buildSampler(const DisplayBuildArgs&, instruments::Instrument
     out.config.display = samplerPanel;
     out.config.displayWidth = 130;
     out.config.sections = {
-        {"Sample", {0, 10, 11}},
-        {"Loop",   {8, 9}},
-        {"Amp",    {1, 2, 3, 4}},
-        {"Filter", {5, 6}},
-        {"",       {7}},
+        {"SAMPLE", {0, 14, 15, 10, 11, 7}},
+        {"LOOP",   {13, 8, 9}},
+        {"FILTER", {12, 5, 6}},
+        {"AMP",    {1, 2, 3, 4}},
+        {"LFO",    {16, 17}},
+        {"MOD 1",  {18, 19, 20}},
+        {"MOD 2",  {21, 22, 23}},
     };
+    samplerPanel->setOnLoopChange([inst](float ls, float le) {
+        if (!inst) return;
+        inst->setParameter(instruments::Sampler::kLoopStart, ls);
+        inst->setParameter(instruments::Sampler::kLoopEnd,   le);
+    });
     out.updater = [samplerPanel, inst]() {
         samplerPanel->setADSR(inst->getParameter(1), inst->getParameter(2),
                               inst->getParameter(3), inst->getParameter(4));
@@ -589,10 +626,13 @@ DeviceDisplaySetup buildMultisampler(const DisplayBuildArgs& a, instruments::Ins
     //   12    VelXfade
     //   13    Volume
     out.config.sections = {
-        {"Amp",      {0, 1, 2, 3}},
-        {"Filter",   {4, 5, 6}},
-        {"Filt Env", {7, 8, 9, 10}},
-        {"Misc",     {11, 12, 13}},
+        {"AMP",      {0, 1, 2, 3}},
+        {"FILTER",   {14, 4, 5, 6}},
+        {"FILT ENV", {7, 8, 9, 10}},
+        {"MISC",     {11, 12, 13}},
+        {"LFO",      {15, 16}},
+        {"MOD 1",    {17, 18, 19}},
+        {"MOD 2",    {20, 21, 22}},
     };
 
     // Edit a single zone's metadata in place. The audio thread
@@ -832,6 +872,7 @@ constexpr InstrumentRow kInstrumentRows[] = {
     {"FM Synth",          buildFMSynth},
     {"Subtractive Synth", buildSubSynth},
     {"Polivoks 1982",     buildPolivoks},
+    {"Bokontep Piano",    buildBokontepPiano},
     {"Sampler",           buildSampler},
     {"DrumSlop",          buildDrumSlop},
     {"Wavetable Synth",   buildWavetable},

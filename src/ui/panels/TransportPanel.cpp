@@ -518,22 +518,20 @@ void TransportPanel::render(UIContext& ctx) {
 // ─── Transport Buttons (immediate-mode) ────────────────────────────
 
 void TransportPanel::paintTransportButtons(Renderer2D& r, TextMetrics* tmPtr) {
-    constexpr float cornerR = 4.0f;
+    const auto& pal = theme().palette;
+    const float cornerR = theme().metrics.cornerRadius;
 
-    // Home — return playhead to 0. Icon: a left-pointing triangle plus
-    // a short vertical bar ("⏮") scaled down to fit the button.
+    // Home — return playhead to 0.
     {
         const bool hovered = (m_hoveredBtn == 3);
-        const Color bg = hovered ? Color{60,60,65,255} : Color{50,50,55,255};
-        r.drawRoundedRect(m_homeBtnX, m_homeBtnY, m_homeBtnW, m_homeBtnH, cornerR, bg);
-        const Color ic{255,255,255,255};
+        const Color bg  = hovered ? pal.controlHover : pal.panelBg;
+        const Color brd = hovered ? pal.accent : pal.border;
+        r.drawRoundedRectWithBorder(m_homeBtnX, m_homeBtnY, m_homeBtnW, m_homeBtnH, cornerR, bg, brd, 1.0f);
+        const Color ic = hovered ? pal.textPrimary : pal.textSecondary;
         const float cx = m_homeBtnX + m_homeBtnW * 0.5f;
         const float cy = m_homeBtnY + m_homeBtnH * 0.5f;
         const float triH = 10.0f, triW = 8.0f;
-        // Vertical bar (left side)
-        r.drawRect(cx - triW * 0.6f - 3.0f, cy - triH * 0.5f,
-                   2.0f, triH, ic);
-        // Left-pointing triangle (right of bar)
+        r.drawRect(cx - triW * 0.6f - 3.0f, cy - triH * 0.5f, 2.0f, triH, ic);
         r.drawTriangle(cx + triW * 0.4f, cy - triH * 0.5f,
                         cx + triW * 0.4f, cy + triH * 0.5f,
                         cx - triW * 0.6f, cy, ic);
@@ -542,30 +540,29 @@ void TransportPanel::paintTransportButtons(Renderer2D& r, TextMetrics* tmPtr) {
     // Stop
     {
         const bool hovered = (m_hoveredBtn == 0);
-        const Color bg = m_transportPlaying
-            ? (hovered ? Color{48,48,52,255} : Color{38,38,41,255})
-            : (hovered ? Color{60,60,65,255} : Color{50,50,55,255});
-        r.drawRoundedRect(m_stopBtnX, m_stopBtnY, m_stopBtnW, m_stopBtnH, cornerR, bg);
-        const Color ic = m_transportPlaying ? Color{140,140,140,255}
-                                             : Color{255,255,255,255};
+        const Color bg  = hovered ? pal.controlHover : pal.panelBg;
+        const Color brd = (!m_transportPlaying) ? pal.accent : (hovered ? pal.border : pal.borderSubtle);
+        r.drawRoundedRectWithBorder(m_stopBtnX, m_stopBtnY, m_stopBtnW, m_stopBtnH, cornerR, bg, brd, 1.0f);
+        const Color ic = m_transportPlaying ? pal.textSecondary : pal.textPrimary;
         const float cx = m_stopBtnX + m_stopBtnW * 0.5f;
         const float cy = m_stopBtnY + m_stopBtnH * 0.5f;
-        const float half = 5.0f;
-        r.drawRect(cx - half, cy - half, half * 2, half * 2, ic);
+        const float half = 4.5f;
+        r.drawRoundedRectAA(cx - half, cy - half, half * 2.0f, half * 2.0f, 1.5f, ic);
     }
 
     // Play
     {
         const bool hovered = (m_hoveredBtn == 1);
-        const Color bg = m_transportPlaying
-            ? (hovered ? Color{35,75,35,255} : Color{30,60,30,255})
-            : (hovered ? Color{48,48,52,255} : Color{38,38,41,255});
-        r.drawRoundedRect(m_playBtnX, m_playBtnY, m_playBtnW, m_playBtnH, cornerR, bg);
-        const Color ic = m_transportPlaying ? Color{80,230,80,255}
-                                             : Color{160,160,160,255};
+        const Color playBg = Color::lerp(pal.panelBg, pal.playing, 0.25f);
+        const Color bg  = m_transportPlaying
+            ? (hovered ? Color::lerp(pal.panelBg, pal.playing, 0.38f) : playBg)
+            : (hovered ? pal.controlHover : pal.panelBg);
+        const Color brd = m_transportPlaying ? pal.playing : (hovered ? pal.border : pal.borderSubtle);
+        r.drawRoundedRectWithBorder(m_playBtnX, m_playBtnY, m_playBtnW, m_playBtnH, cornerR, bg, brd, 1.0f);
+        const Color ic = m_transportPlaying ? pal.playing : pal.textSecondary;
         const float cx = m_playBtnX + m_playBtnW * 0.5f;
         const float cy = m_playBtnY + m_playBtnH * 0.5f;
-        const float triH = 12.0f, triW = 10.0f;
+        const float triH = 11.0f, triW = 9.0f;
         r.drawTriangle(cx - triW * 0.4f, cy - triH * 0.5f,
                         cx - triW * 0.4f, cy + triH * 0.5f,
                         cx + triW * 0.6f, cy, ic);
@@ -574,45 +571,45 @@ void TransportPanel::paintTransportButtons(Renderer2D& r, TextMetrics* tmPtr) {
     // Record
     {
         const bool hovered = (m_hoveredBtn == 2);
-        Color bg;
+        Color bg = hovered ? pal.controlHover : pal.panelBg;
+        Color brd = hovered ? pal.recording : pal.borderSubtle;
         if (m_countingIn) {
             m_recPulse += 0.1f;
             const float pulse = (std::sin(m_recPulse * 6.0f) + 1.0f) * 0.5f;
-            bg = Color{static_cast<uint8_t>(120 + static_cast<int>(pulse * 80)), 30, 30, 255};
+            bg = Color::lerp(pal.panelBg, pal.recording, 0.25f + pulse * 0.45f);
+            brd = pal.recording;
         } else if (m_recording) {
-            bg = hovered ? Color{220,50,50,255} : Color{200,40,40,255};
-        } else {
-            bg = hovered ? Color{75,35,35,255} : Color{60,30,30,255};
+            bg = Color::lerp(pal.panelBg, pal.recording, hovered ? 0.55f : 0.42f);
+            brd = pal.recording;
         }
-        r.drawRoundedRect(m_recBtnX, m_recBtnY, m_recBtnW, m_recBtnH, cornerR, bg);
-        const Color dc = m_recording ? Color{255,100,100,255} : Color{200,60,60,255};
+        r.drawRoundedRectWithBorder(m_recBtnX, m_recBtnY, m_recBtnW, m_recBtnH, cornerR, bg, brd, 1.0f);
+        const Color dc = m_recording ? pal.recording : pal.recording.withAlpha(190);
         const float cx = m_recBtnX + m_recBtnW * 0.5f;
         const float cy = m_recBtnY + m_recBtnH * 0.5f;
-        r.drawFilledCircle(cx, cy, 6.0f, dc, 20);
+        r.drawCircleAA(cx, cy, 5.5f, dc);
         if (m_countingIn) {
             const float progW = m_recBtnW * static_cast<float>(m_countInProgress);
-            r.drawRect(m_recBtnX, m_recBtnY + m_recBtnH - 3, progW, 3,
-                        Color{255,100,100,255});
+            r.drawRect(m_recBtnX + 2.0f, m_recBtnY + m_recBtnH - 3.0f,
+                       std::max(0.0f, progW - 4.0f), 2.5f, pal.recording);
         }
     }
 
-    // AUTO master automation-arm — wider button with text label,
-    // bright red when armed (matches Live's "Automation Arm" colour
-    // language), dim grey when off.
+    // AUTO master automation-arm
     {
-        const Color bg  = m_globalAutoArmed ? Color{200, 40, 40, 255}
-                                              : Color{42, 42, 50, 255};
-        const Color tc  = m_globalAutoArmed ? Color{255, 230, 230, 255}
-                                              : Color{170, 170, 180, 255};
-        r.drawRoundedRect(m_autoBtnX, m_autoBtnY, m_autoBtnW, m_autoBtnH,
-                           cornerR, bg);
+        const Color bg  = m_globalAutoArmed
+            ? Color::lerp(pal.panelBg, pal.recording, 0.45f)
+            : pal.panelBg;
+        const Color brd = m_globalAutoArmed ? pal.recording : pal.borderSubtle;
+        const Color tc  = m_globalAutoArmed ? pal.textPrimary : pal.textSecondary;
+        r.drawRoundedRectWithBorder(m_autoBtnX, m_autoBtnY, m_autoBtnW, m_autoBtnH,
+                                    cornerR, bg, brd, 1.0f);
         if (tmPtr) {
             const float fs = theme().metrics.fontSizeSmall;
             const float tw = tmPtr->textWidth("AUTO", fs);
             const float lh = tmPtr->lineHeight(fs);
             tmPtr->drawText(r, "AUTO",
                              m_autoBtnX + (m_autoBtnW - tw) * 0.5f,
-                             m_autoBtnY + (m_autoBtnH - lh) * 0.5f,
+                             m_autoBtnY + (m_autoBtnH - lh) * 0.5f - lh * 0.14f,
                              fs, tc);
         }
     }

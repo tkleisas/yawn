@@ -196,6 +196,7 @@ public:
         float minVal, maxVal, defaultVal;
         bool isBoolean;
         void (*formatFn)(float, char*, int) = nullptr;
+        std::vector<std::string> valueLabels{};
     };
     struct SectionDef {
         std::string label;
@@ -209,7 +210,10 @@ public:
         std::vector<SectionDef> sections;
     };
 
-    GroupedKnobBody() { setName("GroupedKnobBody"); }
+    GroupedKnobBody() {
+        setName("GroupedKnobBody");
+        setAutoCaptureOnUnhandledPress(false);
+    }
 
     // Knobs and the display widget are unique_ptr-owned — no manual
     // destructor needed.
@@ -239,6 +243,21 @@ public:
                     k->setValueFormatter([fn = pd.formatFn](float v) {
                         char buf[24];
                         fn(v, buf, static_cast<int>(sizeof(buf)));
+                        return std::string(buf);
+                    });
+                    if (!pd.valueLabels.empty()) {
+                        k->setStep(1.0f);
+                        k->setPixelsPerFullRange(48.0f);
+                    }
+                } else if (!pd.valueLabels.empty()) {
+                    k->setStep(1.0f);
+                    k->setPixelsPerFullRange(48.0f);
+                    k->setValueFormatter([labels = pd.valueLabels, mn = pd.minVal](float v) {
+                        int idx = static_cast<int>(std::round(v - mn));
+                        if (idx >= 0 && idx < static_cast<int>(labels.size()))
+                            return labels[idx];
+                        char buf[16];
+                        std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(std::round(v)));
                         return std::string(buf);
                     });
                 } else if (isInteger) {
@@ -381,19 +400,20 @@ public:
         if (m_display)
             m_display->render(ctx);
 
-        // 8/26 ≈ 14.8 px actual (matches v1 look, fits within kLabelRowH).
+        // Bokontep-style section cards with accent headers.
+        const auto& pal = theme().palette;
         const float lblFs = 8.0f * (48.0f / 26.0f);
-        bool first = true;
         for (auto& sec : m_sections) {
+            // Subtle recessed section card behind each knob group.
+            r.drawRoundedRectWithBorder(
+                sec.x - 4.0f, m_bounds.y + 1.0f,
+                sec.w + 8.0f, m_bounds.h - 2.0f,
+                5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
+
             if (!sec.label.empty() && tm)
                 tm->drawText(r, sec.label,
-                              sec.x + 2.0f, m_bounds.y + 2.0f,
-                              lblFs, Color{120, 160, 220, 220});
-
-            if (!first)
-                r.drawRect(sec.x - kSectionGap / 2, m_bounds.y + 2,
-                           1, m_bounds.h - 4, Color{55, 55, 65, 150});
-            first = false;
+                              sec.x + 2.0f, m_bounds.y + 3.0f,
+                              lblFs, pal.accent);
 
             for (auto& ke : sec.knobs)
                 ke.knob->render(ctx);
@@ -459,7 +479,8 @@ public:
                 }
             }
         }
-        // Knob hit-test — each knob handles its own drag via gesture SM.
+        // Knob hit-test — each knob handles its own drag via gesture SM
+        // and owns Widget::capturedWidget() directly (no ancestor stomp).
         for (auto& sec : m_sections) {
             for (auto& ke : sec.knobs) {
                 const auto& kb = ke.knob->bounds();
@@ -468,16 +489,20 @@ public:
                 MouseEvent ev = e;
                 ev.lx = e.x - kb.x;
                 ev.ly = e.y - kb.y;
-                ke.knob->dispatchMouseDown(ev);
-                m_draggingKnob = ke.knob.get();
-                captureMouse();
-                return true;
+                return ke.knob->dispatchMouseDown(ev);
             }
         }
         return false;
     }
 
     bool onMouseMove(MouseMoveEvent& e) override {
+        if (Widget* cap = Widget::capturedWidget(); cap && cap != this) {
+            MouseMoveEvent ev = e;
+            ev.lx = e.x - cap->bounds().x;
+            ev.ly = e.y - cap->bounds().y;
+            cap->dispatchMouseMove(ev);
+            return true;
+        }
         if (m_draggingDisplay && m_display) {
             MouseMoveEvent ev = e;
             ev.lx = e.x - m_display->bounds().x;
@@ -485,32 +510,23 @@ public:
             m_display->dispatchMouseMove(ev);
             return true;
         }
-        if (m_draggingKnob) {
-            MouseMoveEvent ev = e;
-            ev.lx = e.x - m_draggingKnob->bounds().x;
-            ev.ly = e.y - m_draggingKnob->bounds().y;
-            m_draggingKnob->dispatchMouseMove(ev);
-            return true;
-        }
         return false;
     }
 
     bool onMouseUp(MouseEvent& e) override {
+        if (Widget* cap = Widget::capturedWidget(); cap && cap != this) {
+            MouseEvent ev = e;
+            ev.lx = e.x - cap->bounds().x;
+            ev.ly = e.y - cap->bounds().y;
+            cap->dispatchMouseUp(ev);
+            return true;
+        }
         if (m_draggingDisplay && m_display) {
             MouseEvent ev = e;
             ev.lx = e.x - m_display->bounds().x;
             ev.ly = e.y - m_display->bounds().y;
             m_display->dispatchMouseUp(ev);
             m_draggingDisplay = false;
-            releaseMouse();
-            return true;
-        }
-        if (m_draggingKnob) {
-            MouseEvent ev = e;
-            ev.lx = e.x - m_draggingKnob->bounds().x;
-            ev.ly = e.y - m_draggingKnob->bounds().y;
-            m_draggingKnob->dispatchMouseUp(ev);
-            m_draggingKnob = nullptr;
             releaseMouse();
             return true;
         }
@@ -556,12 +572,12 @@ private:
     // 80-px-tall cells leave the full disc after the label + value rows;
     // the extra width gives compact names ("Filter Env", "Vel XFd") room
     // without bleeding into the neighbouring column.
-    static constexpr float kKnobW      = 60.0f;
+    static constexpr float kKnobW      = 70.0f;
     static constexpr float kKnobH      = 80.0f;
-    static constexpr float kCellW      = 70.0f;
+    static constexpr float kCellW      = 76.0f;
     static constexpr float kRowH       = 84.0f;
     static constexpr float kLabelRowH  = 20.0f;
-    static constexpr float kSectionGap = 14.0f;
+    static constexpr float kSectionGap = 16.0f;
     static constexpr float kPadX       = 6.0f;
     static constexpr int   kMaxRows    = 2;
 
@@ -576,7 +592,6 @@ private:
     float                             m_displayWidth = 0;
     std::vector<InternalSection>      m_sections;
 
-    FwKnob*                           m_draggingKnob    = nullptr;
     bool                              m_draggingDisplay = false;
     std::function<void(int, float)>              m_onParamChange;
     std::function<void(int, float, bool)>        m_onParamTouch;

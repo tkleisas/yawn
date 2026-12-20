@@ -11,6 +11,7 @@
 // to match DeviceHeaderWidget's post-iteration look).
 
 #include "ui/framework/v2/Widget.h"
+#include "ui/framework/v2/Theme.h"
 #include "ui/framework/v2/UIContext.h"
 #include "audio/Clip.h"
 #include "ui/Theme.h"
@@ -105,8 +106,8 @@ public:
         const float waveH = h - kOverviewH - kOverviewGap;
         if (waveH < 4.0f) return;
 
-        r.drawRect(x, waveY, w, waveH, Color{20, 20, 24, 255});
-        r.drawRectOutline(x, waveY, w, waveH, Color{50, 50, 55, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(x, waveY, w, waveH, 5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         if (!m_clip || !m_clip->buffer || m_clip->buffer->numFrames() <= 0) return;
 
@@ -480,6 +481,7 @@ private:
 
         auto* tm = ctx.textMetrics;
 
+        const auto& pal = theme().palette;
         for (int sub = firstSubdiv; sub <= lastSubdiv; ++sub) {
             const double samplePos = sub * samplesPerSubdiv;
             const float  px = x + static_cast<float>((samplePos - m_scrollOffset)
@@ -490,16 +492,15 @@ private:
             const bool isBeat = (!isBar && sub % subdivPerBeat == 0);
 
             if (isBar) {
-                r.drawRect(px, y, 1.5f, h, Color{255, 160, 40, 200});
+                r.drawRect(px, y, 1.0f, h, pal.border);
                 const int barNum = sub / totalSubdivsPerBar + 1;
                 char buf[16];
                 std::snprintf(buf, sizeof(buf), "%d", barNum);
-                if (tm) tm->drawText(r, buf, px + 3, y + 1, kFsLabel,
-                                      Color{255, 190, 80, 230});
+                if (tm) tm->drawText(r, buf, px + 4, y + 2, kFsLabel, pal.textSecondary);
             } else if (isBeat) {
-                r.drawRect(px, y, 1.0f, h, Color{255, 130, 30, 150});
+                r.drawRect(px, y, 1.0f, h, pal.borderSubtle);
             } else {
-                r.drawRect(px, y, 0.5f, h, Color{255, 110, 20, 70});
+                r.drawRect(px, y, 0.5f, h, pal.borderSubtle.withAlpha(110));
             }
         }
     }
@@ -519,7 +520,7 @@ private:
         const float drawX = x + sampleToPixel(startSample);
         const float drawW = static_cast<float>(visibleSamples / m_samplesPerPixel);
 
-        const Color wfCol{100, 180, 255, 200};
+        const Color wfCol = theme().palette.modulation.withAlpha(210);
         if (nch >= 2)
             r.drawWaveformStereo(buf.channelData(0) + startSample,
                                  buf.channelData(1) + startSample,
@@ -565,14 +566,17 @@ private:
             r.drawRect(startPx, y, endPx - startPx, h, Color{255, 200, 0, 15});
     }
 
-    void paintTransients(Renderer2D& r, float x, float y, float, float) {
+    void paintTransients(Renderer2D& r, float x, float y, float, float h) {
+        const auto& pal = theme().palette;
         for (const auto tPos : m_clip->transients) {
             const float px = x + sampleToPixel(tPos);
-            const float triSize = 4.0f;
-            r.drawTriangle(px - triSize, y + 1,
-                           px + triSize, y + 1,
-                           px,           y + triSize + 1,
-                           Color{255, 160, 40, 180});
+            // Subtle transient guide hairline + top notch (double-click to promote to warp marker)
+            r.drawRect(px, y + 8.0f, 1.0f, h - 10.0f, pal.textDim.withAlpha(75));
+            const float triSize = 3.5f;
+            r.drawTriangle(px - triSize, y + 2.0f,
+                           px + triSize, y + 2.0f,
+                           px,           y + triSize + 3.0f,
+                           pal.textSecondary.withAlpha(185));
         }
     }
 
@@ -580,30 +584,43 @@ private:
                           float x, float y, float, float h) {
         if (m_clip->warpMode == audio::WarpMode::Off) return;
 
+        const auto& pal = theme().palette;
         auto* tm = ctx.textMetrics;
         for (int i = 0; i < static_cast<int>(m_clip->warpMarkers.size()); ++i) {
             const auto& wm = m_clip->warpMarkers[i];
             const float  px = x + sampleToPixel(wm.samplePosition);
+            const bool dragging = (i == m_draggingMarker);
 
-            const Color markerCol = (i == m_draggingMarker)
-                ? Color{255, 255, 100, 255}
-                : Color{255, 220, 50, 200};
+            const Color markerCol = dragging ? pal.accentHover : pal.accent;
+            const Color badgeBg   = dragging ? pal.accent : pal.accentActive;
+            const Color badgeTxt  = dragging ? pal.textOnAccent : pal.textPrimary;
 
-            for (float dy = 0; dy < h; dy += 6.0f)
-                r.drawRect(px, y + dy, 1.0f, 3.0f, markerCol);
+            // Crisp vertical warp line
+            r.drawRect(px - 0.5f, y + 16.0f, dragging ? 2.0f : 1.2f, h - 16.0f,
+                       markerCol.withAlpha(dragging ? 255 : 200));
 
-            r.drawTriangle(px - 4, y, px + 4, y, px, y + 6, markerCol);
-
+            // Bokontep gold warp pin flag at top with beat readout
             char buf[16];
             std::snprintf(buf, sizeof(buf), "%.1f", wm.beatPosition);
-            if (tm) tm->drawText(r, buf, px + 3, y + 1, kFsLabel, markerCol);
+            const float tw = tm ? tm->textWidth(buf, kFsLabel * 0.85f) : 22.0f;
+            const float pillW = tw + 8.0f;
+            const float pillH = 15.0f;
+            r.drawRoundedRectWithBorder(px - 2.0f, y + 1.0f, pillW, pillH, 3.0f,
+                                        badgeBg, markerCol, 1.0f);
+            if (tm) {
+                const float fs = kFsLabel * 0.85f;
+                const float lh = tm->lineHeight(fs);
+                tm->drawText(r, buf, px + 2.0f,
+                             y + 1.0f + (pillH - lh) * 0.5f - lh * 0.14f,
+                             fs, badgeTxt);
+            }
         }
     }
 
     void paintZoomButtons(Renderer2D& r, UIContext& ctx,
                           float x, float waveY, float w) {
         const float btnS = kZoomBtnSize, gap = kZoomBtnGap;
-        const float bx = x + w - (btnS * 4 + gap * 3) - 4.0f;
+        const float bx = x + w - (btnS * 4 + gap * 3) - 6.0f;
         const float by = waveY + 4.0f;
 
         m_zoomInBtn  = {bx, by, btnS, btnS};
@@ -611,24 +628,20 @@ private:
         m_zoomFitBtn = {bx + (btnS + gap) * 2, by, btnS, btnS};
         m_snapBtn    = {bx + (btnS + gap) * 3, by, btnS, btnS};
 
-        const Color btnBg{30, 30, 34, 200};
-        const Color btnBorder{70, 70, 75, 200};
-        const Color btnText = ::yawn::ui::Theme::textSecondary;
-
+        const auto& pal = theme().palette;
         auto* tm = ctx.textMetrics;
         auto drawBtn = [&](const Rect& b, const char* label, bool active = false) {
-            const Color bg     = active ? Color{255, 160, 40, 180} : btnBg;
-            const Color border = active ? Color{255, 190, 80, 230} : btnBorder;
-            const Color text   = active ? Color{20, 20, 24, 255}    : btnText;
-            r.drawRect(b.x, b.y, b.w, b.h, bg);
-            r.drawRectOutline(b.x, b.y, b.w, b.h, border);
+            const Color bg     = active ? pal.accentActive : pal.panelBg.withAlpha(225);
+            const Color border = active ? pal.accent       : pal.border;
+            const Color text   = active ? pal.textPrimary  : pal.textSecondary;
+            r.drawRoundedRectWithBorder(b.x, b.y, b.w, b.h, 4.0f, bg, border, 1.0f);
             if (tm) {
-                const float tw = tm->textWidth(label, kFsButton);
-                const float lh = tm->lineHeight(kFsButton);
+                const float tw = tm->textWidth(label, kFsButton * 0.85f);
+                const float lh = tm->lineHeight(kFsButton * 0.85f);
                 tm->drawText(r, label,
                               b.x + (b.w - tw) * 0.5f,
-                              b.y + (b.h - lh) * 0.5f - lh * 0.15f,
-                              kFsButton, text);
+                              b.y + (b.h - lh) * 0.5f - lh * 0.14f,
+                              kFsButton * 0.85f, text);
             }
         };
 

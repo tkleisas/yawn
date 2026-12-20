@@ -279,6 +279,15 @@ public:
     bool hasMouseCapture() const;
     static Widget* capturedWidget();
 
+    // Cancel any in-flight press/drag gesture on this widget (firing
+    // onDragEnd if dragging was active) and release mouse capture.
+    // Safe to call when idle.
+    void cancelGesture();
+
+    // Cancel the currently-captured widget's gesture (if any) and clear
+    // global capture. Used on window focus loss or missed mouse-up.
+    static void releaseCapturedWidget();
+
     // ─── Raw event dispatch (called by framework event loop) ──────
     // Base implementations run gesture state machine then call onXxx.
     // Widgets override onMouseDown etc. to participate.

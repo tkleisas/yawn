@@ -70,14 +70,17 @@
 namespace yawn {
 
 bool App::loadFont() {
-    // Bundled font first (same on all platforms), then system fallbacks
+    // Bundled proportional UI font first (Noto Sans, SIL OFL 1.1),
+    // then bundled monospace + system fallbacks.
     const char* fontPaths[] = {
+        "assets/fonts/NotoSans-Regular.ttf",
         "assets/fonts/JetBrainsMono-Regular.ttf",
 #ifdef _WIN32
         "C:\\Windows\\Fonts\\segoeui.ttf",
         "C:\\Windows\\Fonts\\arial.ttf",
         "C:\\Windows\\Fonts\\consola.ttf",
 #else
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -183,6 +186,7 @@ void App::openPreferencesDialog() {
     state.metronomeMode = m_settings.metronomeMode;
     state.countInBars = m_settings.countInBars;
     state.metronomeVisualStyle = m_settings.metronomeVisualStyle;
+    state.themeName = m_settings.themeName;
     state.fontScale = m_settings.fontScale;
     state.latencyCompensation = m_audioEngine.mixer().pdcEnabled();
     state.masterOversample = m_audioEngine.mixer().masterOversample();
@@ -637,18 +641,12 @@ void App::buildWidgetTree() {
             m_settings.linkStartStopSync = s.linkStartStopSync;
             m_audioEngine.linkManager().enableStartStopSync(s.linkStartStopSync);
 
-            // Apply the UI font scale if it changed. setTheme() bumps
-            // the fw2 UIContext epoch which invalidates every widget's
-            // measure cache, so the new sizes propagate on the next
-            // layout pass.
-            if (s.fontScale != m_settings.fontScale) {
+            // Apply the UI theme / font scale if either changed.
+            if (s.fontScale != m_settings.fontScale || s.themeName != m_settings.themeName) {
+                m_settings.themeName = s.themeName;
                 m_settings.fontScale = s.fontScale;
-                ui::fw2::Theme t;
-                const float sc = std::max(0.5f, std::min(3.0f, s.fontScale));
-                t.metrics.fontSize      *= sc;
-                t.metrics.fontSizeSmall *= sc;
-                t.metrics.fontSizeLarge *= sc;
-                ui::fw2::setTheme(std::move(t));
+                ui::fw2::setTheme(ui::fw2::makeBuiltinTheme(
+                    m_settings.themeName, m_settings.fontScale));
             }
 
             // Apply metronome settings to audio engine
@@ -715,8 +713,32 @@ void App::buildWidgetTree() {
                     // doesn't touch the clip data — only the display
                     // layer.
                     auto* di = m_audioEngine.instrument(track);
-                    m_pianoRoll->setDrumMode(
-                        di && std::string(di->id()) == "drumsynth");
+                    if (di && std::string(di->id()) == "drumsynth") {
+                        m_pianoRoll->setDrumMode(true);
+                    } else if (auto* dr = dynamic_cast<instruments::DrumRack*>(di)) {
+                        std::vector<ui::fw2::PianoRollPanel::DrumRow> rows;
+                        for (int n = 0; n < 128; ++n) {
+                            if (dr->hasSample(n)) {
+                                std::string lbl = dr->padName(n);
+                                if (lbl.empty()) lbl = "Pad " + std::to_string(n - 35);
+                                rows.push_back({n, std::move(lbl)});
+                            }
+                        }
+                        if (rows.empty()) {
+                            for (int i = 0; i < 16; ++i)
+                                rows.push_back({36 + i, "Pad " + std::to_string(i + 1)});
+                        }
+                        m_pianoRoll->setDrumRows(std::move(rows));
+                    } else if (auto* ds = dynamic_cast<instruments::DrumSlop*>(di)) {
+                        std::vector<ui::fw2::PianoRollPanel::DrumRow> rows;
+                        const int base = static_cast<int>(ds->getParameter(instruments::DrumSlop::kBaseNote));
+                        const int cnt  = std::clamp(ds->sliceCount(), 1, 16);
+                        for (int i = 0; i < cnt; ++i)
+                            rows.push_back({base + i, "Slice " + std::to_string(i + 1)});
+                        m_pianoRoll->setDrumRows(std::move(rows));
+                    } else {
+                        m_pianoRoll->setDrumMode(false);
+                    }
                 }
                 // Sync arrangement-clip duration from the MIDI clip
                 // whenever it's edited (x2 / /2 / Clr / loop-drag /

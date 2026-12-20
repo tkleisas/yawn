@@ -44,16 +44,16 @@ public:
         if (!ctx.renderer) return;
         auto& r = *ctx.renderer;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{20, 20, 26, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         auto* tm = ctx.textMetrics;
         const float lblFs = theme().metrics.fontSizeSmall;
         if (tm && !m_label.empty())
-            tm->drawText(r, m_label, m_bounds.x + 3, m_bounds.y + 1,
-                          lblFs, ::yawn::ui::Theme::textDim);
+            tm->drawText(r, m_label, m_bounds.x + 5, m_bounds.y + 1,
+                          lblFs, pal.textSecondary);
 
         const float px = m_bounds.x + 4;
         const float py = m_bounds.y + lblFs + 2.0f;

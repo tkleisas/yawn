@@ -878,6 +878,16 @@ void App::processEvents() {
                 m_lastMouseX = mx;
                 m_lastMouseY = my;
 
+                // Safety net: if a widget still holds capture (e.g. from a
+                // missed mouse-up when the pointer left the window or a WM
+                // grabbed focus) but no mouse button is actually pressed,
+                // cleanly cancel the stuck gesture before dispatching motion.
+                if (ui::fw2::Widget::capturedWidget() != nullptr &&
+                    (event.motion.state & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK | SDL_BUTTON_MMASK)) == 0) {
+                    ui::fw2::Widget::releaseCapturedWidget();
+                    SDL_CaptureMouse(false);
+                }
+
                 // Tooltip hover tracking — runs first so a tooltip
                 // cancels as soon as the pointer leaves the target
                 // widget, regardless of whether the LayerStack (or
@@ -988,6 +998,23 @@ void App::processEvents() {
                 float my = event.button.y;
                 int btn = event.button.button;
 
+                // If a menubar dropdown is open and the click lands on the
+                // menubar itself, route to FwMenuBar BEFORE LayerStack so
+                // clicking the open header toggles it closed (instead of
+                // LayerStack dismissing it and FwMenuBar immediately
+                // re-opening it on fall-through).
+                if (m_menuBar.isOpen() && m_menuBar.pointerInBar(mx, my)) {
+                    ui::fw2::MouseEvent me{};
+                    me.x = mx; me.y = my;
+                    me.lx = mx - m_menuBar.bounds().x;
+                    me.ly = my - m_menuBar.bounds().y;
+                    me.button = sdlBtnToFw2(btn);
+                    me.modifiers = sdlModsToFw2(SDL_GetModState());
+                    me.clickCount = event.button.clicks;
+                    me.timestampMs = SDL_GetTicks();
+                    if (m_menuBar.dispatchMouseDown(me)) break;
+                }
+
                 // fw2 LayerStack — overlays (modal dialogs, dropdowns,
                 // tooltips, toasts) get first crack. Outside-click
                 // dismiss happens here; non-modal overlays fall
@@ -1072,8 +1099,32 @@ void App::processEvents() {
                             m_pianoRoll->setOnLengthChanged(nullptr);
                             {
                                 auto* di = m_audioEngine.instrument(dblTrack);
-                                m_pianoRoll->setDrumMode(
-                                    di && std::string(di->id()) == "drumsynth");
+                                if (di && std::string(di->id()) == "drumsynth") {
+                                    m_pianoRoll->setDrumMode(true);
+                                } else if (auto* dr = dynamic_cast<instruments::DrumRack*>(di)) {
+                                    std::vector<ui::fw2::PianoRollPanel::DrumRow> rows;
+                                    for (int n = 0; n < 128; ++n) {
+                                        if (dr->hasSample(n)) {
+                                            std::string lbl = dr->padName(n);
+                                            if (lbl.empty()) lbl = "Pad " + std::to_string(n - 35);
+                                            rows.push_back({n, std::move(lbl)});
+                                        }
+                                    }
+                                    if (rows.empty()) {
+                                        for (int i = 0; i < 16; ++i)
+                                            rows.push_back({36 + i, "Pad " + std::to_string(i + 1)});
+                                    }
+                                    m_pianoRoll->setDrumRows(std::move(rows));
+                                } else if (auto* ds = dynamic_cast<instruments::DrumSlop*>(di)) {
+                                    std::vector<ui::fw2::PianoRollPanel::DrumRow> rows;
+                                    const int base = static_cast<int>(ds->getParameter(instruments::DrumSlop::kBaseNote));
+                                    const int cnt  = std::clamp(ds->sliceCount(), 1, 16);
+                                    for (int i = 0; i < cnt; ++i)
+                                        rows.push_back({base + i, "Slice " + std::to_string(i + 1)});
+                                    m_pianoRoll->setDrumRows(std::move(rows));
+                                } else {
+                                    m_pianoRoll->setDrumMode(false);
+                                }
                             }
                             m_pianoRoll->setOpen(true);
                             m_selectedTrack = dblTrack;
@@ -1092,8 +1143,32 @@ void App::processEvents() {
                             m_pianoRoll->setOnLengthChanged(nullptr);
                             {
                                 auto* di = m_audioEngine.instrument(ct);
-                                m_pianoRoll->setDrumMode(
-                                    di && std::string(di->id()) == "drumsynth");
+                                if (di && std::string(di->id()) == "drumsynth") {
+                                    m_pianoRoll->setDrumMode(true);
+                                } else if (auto* dr = dynamic_cast<instruments::DrumRack*>(di)) {
+                                    std::vector<ui::fw2::PianoRollPanel::DrumRow> rows;
+                                    for (int n = 0; n < 128; ++n) {
+                                        if (dr->hasSample(n)) {
+                                            std::string lbl = dr->padName(n);
+                                            if (lbl.empty()) lbl = "Pad " + std::to_string(n - 35);
+                                            rows.push_back({n, std::move(lbl)});
+                                        }
+                                    }
+                                    if (rows.empty()) {
+                                        for (int i = 0; i < 16; ++i)
+                                            rows.push_back({36 + i, "Pad " + std::to_string(i + 1)});
+                                    }
+                                    m_pianoRoll->setDrumRows(std::move(rows));
+                                } else if (auto* ds = dynamic_cast<instruments::DrumSlop*>(di)) {
+                                    std::vector<ui::fw2::PianoRollPanel::DrumRow> rows;
+                                    const int base = static_cast<int>(ds->getParameter(instruments::DrumSlop::kBaseNote));
+                                    const int cnt  = std::clamp(ds->sliceCount(), 1, 16);
+                                    for (int i = 0; i < cnt; ++i)
+                                        rows.push_back({base + i, "Slice " + std::to_string(i + 1)});
+                                    m_pianoRoll->setDrumRows(std::move(rows));
+                                } else {
+                                    m_pianoRoll->setDrumMode(false);
+                                }
                             }
                             m_pianoRoll->setOpen(true);
                             m_selectedTrack = ct;
@@ -1154,6 +1229,9 @@ void App::processEvents() {
                     me.clickCount = event.button.clicks;
                     me.timestampMs = SDL_GetTicks();
                     m_rootLayout->dispatchMouseDown(me);
+                }
+                if (ui::fw2::Widget::capturedWidget() != nullptr) {
+                    SDL_CaptureMouse(true);
                 }
 
                 // Post-dispatch: react to state changes the panels
@@ -1292,6 +1370,17 @@ void App::processEvents() {
                     me.timestampMs = SDL_GetTicks();
                     m_rootLayout->dispatchMouseUp(me);
 
+                    // Safety net: if a widget still holds capture after the
+                    // tree saw mouse-up (e.g. an intermediate container
+                    // didn't forward), force-release so drags never stick.
+                    if (ui::fw2::Widget::capturedWidget() != nullptr) {
+                        ui::fw2::Widget::releaseCapturedWidget();
+                    }
+                    if ((SDL_GetMouseState(nullptr, nullptr) &
+                         (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK | SDL_BUTTON_MMASK)) == 0) {
+                        SDL_CaptureMouse(false);
+                    }
+
                     auto sync = [&](bool before, bool after) {
                         if (!before && after) SDL_StartTextInput(m_mainWindow.getHandle());
                         else if (before && !after) SDL_StopTextInput(m_mainWindow.getHandle());
@@ -1383,6 +1472,16 @@ void App::processEvents() {
                 }
                 break;
             }
+
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (event.window.windowID == SDL_GetWindowID(m_mainWindow.getHandle())) {
+                    SDL_CaptureMouse(false);
+                    ui::fw2::Widget::releaseCapturedWidget();
+                    if (ui::fw2::DragManager::instance().active()) {
+                        ui::fw2::DragManager::instance().cancel();
+                    }
+                }
+                break;
 
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                 if (event.window.windowID == SDL_GetWindowID(m_mainWindow.getHandle())) {

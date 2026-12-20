@@ -43,17 +43,17 @@ public:
         if (!ctx.renderer) return;
         auto& r = *ctx.renderer;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{20, 20, 26, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         const float lblFs = theme().metrics.fontSizeSmall;
         static const char* typeNames[] = {"LP", "HP", "BP", "Notch"};
         auto* tm = ctx.textMetrics;
         if (tm)
-            tm->drawText(r, typeNames[m_type], m_bounds.x + 3, m_bounds.y + 1,
-                          lblFs, Color{180, 180, 200, 200});
+            tm->drawText(r, typeNames[m_type], m_bounds.x + 5, m_bounds.y + 1,
+                          lblFs, pal.textSecondary);
 
         const float px = m_bounds.x + 4;
         const float py = m_bounds.y + lblFs + 2.0f;
@@ -66,7 +66,7 @@ public:
 
         r.pushClip(px, py, pw, ph);
 
-        const Color lineCol{255, 160, 40, 220};
+        const Color lineCol = pal.accent;
         const int steps = static_cast<int>(pw);
         float prevX = px, prevY = py + ph;
         for (int i = 0; i <= steps; ++i) {
@@ -103,14 +103,14 @@ public:
             const float curX = px + static_cast<float>(i);
             const float curY = py + ph * (1.0f - mag * 0.75f);
             if (i > 0)
-                r.drawLine(prevX, prevY, curX, curY, lineCol, 1.5f);
+                r.drawLineAA(prevX, prevY, curX, curY, lineCol, 1.8f);
             prevX = curX;
             prevY = curY;
         }
 
         const float cutoffX = px + cutoffNorm * pw;
         if (cutoffX >= px && cutoffX <= px + pw)
-            r.drawRect(cutoffX, py, 1, ph, Color{255, 160, 40, 60});
+            r.drawRect(cutoffX, py, 1, ph, pal.accent.withAlpha(70));
 
         r.popClip();
 
@@ -120,8 +120,8 @@ public:
         if (tm) {
             const float tw = tm->textWidth(hzBuf, lblFs);
             tm->drawText(r, hzBuf,
-                          m_bounds.x + m_bounds.w - tw - 3, m_bounds.y + 1,
-                          lblFs, Color{255, 160, 40, 200});
+                          m_bounds.x + m_bounds.w - tw - 5, m_bounds.y + 1,
+                          lblFs, pal.accent);
         }
     }
 #endif

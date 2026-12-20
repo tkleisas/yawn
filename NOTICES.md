@@ -8,6 +8,18 @@ LICENSE files inside the build directory.
 
 ---
 
+## Fonts
+
+### Noto Sans — `assets/fonts/NotoSans-Regular.ttf`
+- **Source:** Google Noto Fonts (https://fonts.google.com/noto)
+- **License:** SIL Open Font License 1.1 (`assets/fonts/OFL-NotoSans.txt`)
+
+### JetBrains Mono — `assets/fonts/JetBrainsMono-Regular.ttf`
+- **Source:** JetBrains (https://www.jetbrains.com/lp/mono/)
+- **License:** SIL Open Font License 1.1 (`assets/fonts/OFL-JetBrainsMono.txt`)
+
+---
+
 ## Convolution Reverb Impulse Responses
 
 ### Voxengo Free IR Pack — `assets/reverbs/voxengo/`

@@ -255,6 +255,46 @@ void MidiClipEngine::process(midi::MidiBuffer* trackMidiBuffers, int numFrames) 
                         bufStartBeat, samplesPerBeat, numFrames);
             state.playPositionBeats = bufEndBeat;
         }
+
+        // Reconcile held notes against what is actually sounding at the
+        // new playhead position. If the user moved, resized, transposed,
+        // or deleted a note while it was already triggered (in-place drag
+        // or loop wrap), its original note-off will never be scanned —
+        // release it immediately so notes never hang. Zero heap allocs.
+        if (state.active && state.heldNotes.any()) {
+            m_noteIndices.clear();
+            clip->getActiveNotesAt(state.playPositionBeats, m_noteIndices);
+            auto isStillSounding = [&](uint8_t ch, uint8_t pitch) {
+                for (int idx : m_noteIndices) {
+                    const auto& nn = clip->note(idx);
+                    const int tunedCh = state.findTunedChannel(idx);
+                    const uint8_t outCh = (tunedCh >= 0) ? static_cast<uint8_t>(tunedCh)
+                                                         : nn.channel;
+                    if (outCh == ch && nn.pitch == pitch) return true;
+                }
+                return false;
+            };
+            const int offFrame = std::max(0, numFrames - 1);
+            for (int ch = 0; ch < 16; ++ch) {
+                for (int pitch = 0; pitch < 128; ++pitch) {
+                    const size_t bit = heldBit(static_cast<uint8_t>(ch),
+                                               static_cast<uint8_t>(pitch));
+                    if (!state.heldNotes.test(bit)) continue;
+                    if (!isStillSounding(static_cast<uint8_t>(ch),
+                                         static_cast<uint8_t>(pitch))) {
+                        trackMidiBuffers[t].addMessage(midi::MidiMessage::noteOff(
+                            static_cast<uint8_t>(ch),
+                            static_cast<uint8_t>(pitch), 0, offFrame));
+                        state.heldNotes.reset(bit);
+                        if (ch >= 1 && state.tunedNote[ch] >= 0) {
+                            trackMidiBuffers[t].addMessage(midi::MidiMessage::pitchBend32(
+                                static_cast<uint8_t>(ch), 0x80000000u, offFrame));
+                            state.releaseTunedChannel(ch, state.playPositionBeats);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -378,8 +418,6 @@ void MidiClipEngine::scanAndEmit(MidiClipPlayState& state,
                 state.releaseTunedChannel(tunedCh, noteEnd);
             }
         }
-        // Early exit: if note starts after scanEnd, no more note-offs possible
-        if (n.startBeat >= scanEnd) break;
     }
 
     // --- Note-Ons ---

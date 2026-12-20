@@ -12,6 +12,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 namespace yawn {
 namespace ui {
@@ -22,57 +23,59 @@ using ::yawn::ui::Color;
 
 // ───────────────────────────────────────────────────────────────────
 // ThemePalette — every color token consumed by v2 widgets.
+// Default values form the "Bokontep Slate" theme (deep blue-slate
+// surfaces + warm brass/gold accents).
 // ───────────────────────────────────────────────────────────────────
 struct ThemePalette {
     // Backgrounds
-    Color background{30, 30, 33};
-    Color panelBg{40, 40, 43};
-    Color surface{50, 50, 55};
-    Color elevated{58, 58, 62};
+    Color background{18, 20, 26};
+    Color panelBg{26, 29, 38};
+    Color surface{33, 37, 48};
+    Color elevated{42, 47, 60};
 
     // Controls
-    Color controlBg{40, 40, 43};
-    Color controlHover{65, 65, 75};
-    Color controlActive{80, 80, 85};
-    Color border{70, 70, 75};
-    Color borderSubtle{55, 55, 58};
+    Color controlBg{22, 25, 33};
+    Color controlHover{38, 43, 56};
+    Color controlActive{50, 56, 72};
+    Color border{52, 59, 78};
+    Color borderSubtle{38, 43, 56};
 
     // Accent & state
-    Color accent{255, 165, 0};
-    Color accentHover{255, 180, 50};
-    Color accentActive{220, 140, 0};
-    Color success{80, 230, 80};
-    Color warn{255, 200, 50};
-    Color error{220, 70, 70};
-    Color playing{80, 230, 80};
-    Color recording{255, 60, 60};
-    Color queued{255, 200, 50};
+    Color accent{232, 168, 76};       // Warm brass/gold
+    Color accentHover{244, 186, 98};
+    Color accentActive{130, 96, 48};  // Muted brass for active pills/tabs
+    Color success{86, 204, 140};
+    Color warn{242, 194, 78};
+    Color error{224, 86, 94};
+    Color playing{86, 204, 140};
+    Color recording{224, 86, 94};
+    Color queued{242, 194, 78};
 
     // Modulation overlays (LFO / automation / CC indicator on knobs/faders)
-    Color modulation{100, 150, 255};
-    Color modulationRange{100, 150, 255, 60};
+    Color modulation{96, 178, 244};
+    Color modulationRange{96, 178, 244, 60};
 
     // Text
-    Color textPrimary{220, 220, 220};
-    Color textSecondary{140, 140, 145};
-    Color textDim{90, 90, 95};
-    Color textOnAccent{20, 20, 22};
+    Color textPrimary{238, 240, 246};
+    Color textSecondary{148, 156, 176};
+    Color textDim{92, 100, 120};
+    Color textOnAccent{18, 20, 26};
     Color textOnError{255, 255, 255};
 
     // Overlays
-    Color dropShadow{0, 0, 0, 120};
-    Color scrim{0, 0, 0, 140};
+    Color dropShadow{0, 0, 0, 150};
+    Color scrim{8, 10, 14, 165};
 
-    // Track colors (rotating palette)
+    // Track colors (harmonious rotating palette)
     std::array<Color, 8> trackColors{{
-        {255, 120,  50},  // orange
-        {100, 180, 255},  // blue
-        {120, 220, 100},  // green
-        {220, 100, 220},  // purple
-        {255, 220,  60},  // yellow
-        {100, 220, 220},  // cyan
-        {255, 100, 130},  // pink
-        {180, 180, 100},  // olive
+        {232, 148,  74},  // warm amber
+        { 88, 168, 236},  // cerulean
+        { 88, 198, 138},  // sage emerald
+        {176, 126, 232},  // soft violet
+        {232, 200,  84},  // ochre gold
+        { 68, 192, 198},  // teal cyan
+        {228, 108, 136},  // coral rose
+        {168, 184,  96},  // olive moss
     }};
 };
 
@@ -84,7 +87,7 @@ struct ThemePalette {
 struct ThemeMetrics {
     // Spacing
     float baseUnit     = 4.0f;
-    float cornerRadius = 3.0f;
+    float cornerRadius = 6.0f;
     float borderWidth  = 1.0f;
 
     // Control dimensions
@@ -109,11 +112,22 @@ struct ThemeMetrics {
 // Theme — the value type held globally + swapped atomically.
 // ───────────────────────────────────────────────────────────────────
 struct Theme {
-    std::string  name    = "Dark";
+    std::string  name    = "Bokontep Slate";
     std::string  version = "1.0";
     ThemePalette palette;
     ThemeMetrics metrics;
 };
+
+// ───────────────────────────────────────────────────────────────────
+// Built-in theme presets
+// ───────────────────────────────────────────────────────────────────
+
+// Ordered list of selectable built-in theme names (for Preferences UI).
+std::vector<std::string> builtinThemeNames();
+
+// Construct a built-in theme by name (unknown names fall back to
+// "Bokontep Slate") with optional fontScale applied to metrics.
+Theme makeBuiltinTheme(const std::string& name, float fontScale = 1.0f);
 
 // ───────────────────────────────────────────────────────────────────
 // Global access

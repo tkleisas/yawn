@@ -35,10 +35,9 @@ struct AppSettings {
     int countInBars = 0;            // 0, 1, 2, or 4
     int metronomeVisualStyle = 0;  // 0=Dots, 1=Beat Number
 
-    // Theme — UI typography scale applied to fw2 theme.metrics.fontSize*
-    // at startup. 1.0 keeps the baked-in 15/13/18 defaults; 1.25 makes
-    // everything 25% larger; 0.85 tightens it. Controlled via the
-    // Preferences → Theme tab.
+    // Theme — preset name + UI typography scale applied to fw2 theme
+    // at startup and from Preferences → Defaults.
+    std::string themeName = "Bokontep Slate";
     float fontScale = 1.25f;   // default bumped per user feedback
 
     // Live-code console editor font scale (Edit tab's A- / A+ pair).
@@ -110,6 +109,7 @@ struct AppSettings {
             s.metronomeMode = j.value("metronomeMode", 0);
             s.countInBars = j.value("countInBars", 0);
             s.metronomeVisualStyle = j.value("metronomeVisualStyle", 0);
+            s.themeName = j.value("themeName", std::string("Bokontep Slate"));
             s.fontScale = j.value("fontScale", 1.25f);
             s.editorFontScale = j.value("editorFontScale", 1.0f);
             s.latencyCompensation = j.value("latencyCompensation", false);
@@ -140,6 +140,7 @@ struct AppSettings {
             j["metronomeMode"] = s.metronomeMode;
             j["countInBars"] = s.countInBars;
             j["metronomeVisualStyle"] = s.metronomeVisualStyle;
+            j["themeName"] = s.themeName;
             j["fontScale"] = s.fontScale;
             j["editorFontScale"] = s.editorFontScale;
             j["latencyCompensation"] = s.latencyCompensation;

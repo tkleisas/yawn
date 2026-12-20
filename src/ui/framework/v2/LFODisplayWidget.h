@@ -65,10 +65,10 @@ public:
         if (!ctx.renderer) return;
         auto& r = *ctx.renderer;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{20, 20, 26, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         const float topFs = theme().metrics.fontSizeSmall;
         const float botFs = theme().metrics.fontSizeSmall;
@@ -86,13 +86,13 @@ public:
         const float fullAmp = wh / 4;
         const float biasY   = midY - m_bias * fullAmp;
         // Zero-reference line (dim)
-        r.drawRect(wx, midY, ww, 1, Color{35, 35, 45, 255});
+        r.drawRect(wx, midY, ww, 1, pal.borderSubtle);
         // Bias baseline (brighter if off-centre)
         if (std::abs(m_bias) > 0.001f)
-            r.drawRect(wx, biasY, ww, 1, Color{90, 110, 130, 180});
+            r.drawRect(wx, biasY, ww, 1, pal.border);
 
-        const uint8_t alpha = static_cast<uint8_t>(100 + 155 * m_depth);
-        const Color waveCol{80, 180, 255, alpha};
+        const uint8_t alpha = static_cast<uint8_t>(110 + 145 * m_depth);
+        const Color waveCol = pal.modulation.withAlpha(alpha);
         const float amp = fullAmp * std::max(m_depth, 0.15f);
 
         // Clip so the waveform + bias offset can't draw into the label
@@ -110,7 +110,7 @@ public:
             const float curX = wx + static_cast<float>(i);
             const float curY = biasY - val * amp;
             if (i > 0)
-                r.drawLine(prevX, prevY, curX, curY, waveCol, 1.5f);
+                r.drawLineAA(prevX, prevY, curX, curY, waveCol, 1.8f);
             prevX = curX;
             prevY = curY;
         }
@@ -125,8 +125,7 @@ public:
         dotPhase         = dotPhase - std::floor(dotPhase);
         const float dotVal = computeShape(dotPhase);
         const float dotY   = biasY - dotVal * amp;
-        const Color dotCol{255, 200, 60, 255};
-        r.drawRect(dotX - 3, dotY - 3, 6, 6, dotCol);
+        r.drawCircleAA(dotX, dotY, 3.5f, pal.accent);
 
         r.popClip();
 
@@ -135,14 +134,14 @@ public:
         static const char* shapeNames[] = {"Sin", "Tri", "Saw", "Sqr", "S&H"};
         const char* sn = (m_shape >= 0 && m_shape <= 4) ? shapeNames[m_shape] : "?";
         if (tm)
-            tm->drawText(r, sn, m_bounds.x + 3, m_bounds.y + 1, lblFs,
-                          Color{180, 180, 200, 200});
+            tm->drawText(r, sn, m_bounds.x + 5, m_bounds.y + 1, lblFs,
+                          pal.textSecondary);
 
         if (m_linked && tm) {
             const float tw = tm->textWidth("Link", lblFs);
             tm->drawText(r, "Link",
-                          m_bounds.x + m_bounds.w - tw - 3, m_bounds.y + 1,
-                          lblFs, Color{100, 220, 140, 200});
+                          m_bounds.x + m_bounds.w - tw - 5, m_bounds.y + 1,
+                          lblFs, pal.success);
         }
 
         // Resolved target label along the bottom edge, on a dark backing so
@@ -153,12 +152,12 @@ public:
                 (m_targetLabel.empty() ? "— no target —" : m_targetLabel)
                 + "  \xE2\x96\xBE";
             const float ty = m_bounds.y + m_bounds.h - (botFs + 3.0f);
-            r.drawRect(m_bounds.x + 1, ty - 1, m_bounds.w - 2, botFs + 3.0f,
-                       Color{12, 12, 16, 210});
+            r.drawRoundedRectAA(m_bounds.x + 1, ty - 1, m_bounds.w - 2, botFs + 3.0f,
+                                3.0f, pal.background.withAlpha(220));
             const Color labelCol = m_targetLabel.empty()
-                                       ? Color{150, 130, 110, 220}
-                                       : Color{210, 200, 160, 235};
-            tm->drawText(r, label.c_str(), m_bounds.x + 4, ty, lblFs, labelCol);
+                                       ? pal.textDim
+                                       : pal.accent;
+            tm->drawText(r, label.c_str(), m_bounds.x + 5, ty, lblFs, labelCol);
         }
     }
 #endif

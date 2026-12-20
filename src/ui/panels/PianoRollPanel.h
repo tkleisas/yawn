@@ -69,12 +69,14 @@ public:
     static constexpr int   kNPitch      = 128;
 
     // ─── Drum mode ──────────────────────────────────────────────────
-    // When the panel hosts a clip on a DrumSynth track, only the 8
-    // GM drum rows are visible. Pitch values stored in the clip stay
-    // standard MIDI (note 36 = kick, etc.) so external drum hardware
-    // / templates keep working — drum mode is purely a display layer
-    // that virtualises pitchToY / yToPitch / row rendering to the 8
-    // drums. Order is MIDI-ascending (bottom = lowest note).
+    // When the panel hosts a clip on a DrumSynth, DrumRack, or DrumSlop
+    // track, only the active drum/pad rows are visible with their sample
+    // or pad names. Order is MIDI-ascending (slot 0 = bottom row).
+    struct DrumRow {
+        int pitch = 36;
+        std::string label;
+    };
+
     static constexpr int kNumDrumRows = 8;
     static constexpr int kDrumNotes[kNumDrumRows] = {
         36,  // Kick     (slot 0, bottom row)
@@ -90,26 +92,62 @@ public:
         "Kick", "Snare", "Clap", "Tom1", "CHH", "OHH", "Tom2", "Tamb"
     };
 
+    void setDrumRows(std::vector<DrumRow> rows) {
+        if (rows.empty()) {
+            setDrumMode(false);
+            return;
+        }
+        m_drumRows = std::move(rows);
+        m_drumMode = true;
+        m_rowH = (m_drumRows.size() <= 10) ? 24.0f : 18.0f;
+        m_scrollY = 0.0f;
+        invalidate();
+    }
+
     void setDrumMode(bool on) {
-        if (m_drumMode == on) return;
-        m_drumMode = on;
-        // Drum mode shows only 8 rows; the natural row height is much
-        // taller than the chromatic-roll default (8 rows × 24 px =
-        // 192 px ≪ ~340 px grid). Bump m_rowH so the drum names are
-        // legible and clicks don't need pixel precision.
-        m_rowH = on ? 24.0f : 12.0f;
-        m_scrollY = 0.0f;   // pitchToY uses slot indexing in drum mode
+        if (on) {
+            std::vector<DrumRow> defRows;
+            defRows.reserve(kNumDrumRows);
+            for (int i = 0; i < kNumDrumRows; ++i)
+                defRows.push_back({kDrumNotes[i], kDrumLabels[i]});
+            setDrumRows(std::move(defRows));
+            return;
+        }
+        if (!m_drumMode) return;
+        m_drumMode = false;
+        m_drumRows.clear();
+        m_rowH = 12.0f;
+        m_scrollY = 0.0f;
         invalidate();
     }
     bool drumMode() const { return m_drumMode; }
 
-    // Pitch ↔ drum slot. Linear scan; only 8 entries so cheap.
-    static int pitchToDrumSlot(int p) {
+    int drumRowCount() const {
+        return m_drumRows.empty() ? kNumDrumRows : static_cast<int>(m_drumRows.size());
+    }
+    const char* drumRowLabel(int s) const {
+        if (!m_drumRows.empty()) {
+            return (s >= 0 && s < static_cast<int>(m_drumRows.size()))
+                ? m_drumRows[static_cast<size_t>(s)].label.c_str() : "";
+        }
+        return (s >= 0 && s < kNumDrumRows) ? kDrumLabels[s] : "";
+    }
+
+    int pitchToDrumSlot(int p) const {
+        if (!m_drumRows.empty()) {
+            for (int i = 0; i < static_cast<int>(m_drumRows.size()); ++i)
+                if (m_drumRows[static_cast<size_t>(i)].pitch == p) return i;
+            return -1;
+        }
         for (int i = 0; i < kNumDrumRows; ++i)
             if (kDrumNotes[i] == p) return i;
         return -1;
     }
-    static int drumSlotToPitch(int s) {
+    int drumSlotToPitch(int s) const {
+        if (!m_drumRows.empty()) {
+            return (s >= 0 && s < static_cast<int>(m_drumRows.size()))
+                ? m_drumRows[static_cast<size_t>(s)].pitch : -1;
+        }
         return (s >= 0 && s < kNumDrumRows) ? kDrumNotes[s] : -1;
     }
 
@@ -288,8 +326,22 @@ public:
         return c.constrain({c.maxW, m_animatedHeight});
     }
 
+    void syncGeometry() {
+        m_px = m_bounds.x;
+        m_py = m_bounds.y;
+        m_pw = m_bounds.w;
+        m_pianoX = m_px + kClipOpsW;
+        m_gx = m_px + kClipOpsW + kPianoW;
+        m_gy = m_py + kHandleHeight + kToolbarH + kRulerH;
+        m_gw = std::max(0.0f, m_pw - kClipOpsW - kPianoW);
+        const float velH = m_showVelocityLane ? kVelLaneH : 0.0f;
+        m_gh = std::max(0.0f, m_bounds.h - kHandleHeight - kToolbarH - kRulerH - velH - kScrollbarH);
+        m_velY = m_gy + m_gh;
+    }
+
     void onLayout(Rect bounds, UIContext&) override {
         m_bounds = bounds;
+        syncGeometry();
     }
 
     // Per-frame animation step — advances open/close height toward
@@ -732,22 +784,21 @@ private:
         if (m_drumMode) {
             const int s = pitchToDrumSlot(p);
             if (s < 0) return -1e6f;
-            return m_gy + (kNumDrumRows - 1 - s) * m_rowH - m_scrollY;
+            return m_gy + (drumRowCount() - 1 - s) * m_rowH - m_scrollY;
         }
         return m_gy + (127 - p) * m_rowH - m_scrollY;
     }
-    // yToPitch: in drum mode, derive a slot from y-position then map
-    // back to its GM note number. Clamps to the visible range; the
-    // caller already handles "outside grid" via inGrid() so an
-    // out-of-band y → -1 is safe.
+    // yToPitch: uses std::floor so fractional/negative offsets never
+    // truncate toward zero and shift rows vertically.
     int    yToPitch(float y)  const {
         if (m_drumMode) {
-            int s = (kNumDrumRows - 1) -
-                static_cast<int>((y - m_gy + m_scrollY) / m_rowH);
-            if (s < 0 || s >= kNumDrumRows) return -1;
+            const int rows = drumRowCount();
+            int s = (rows - 1) -
+                static_cast<int>(std::floor((y - m_gy + m_scrollY) / m_rowH));
+            if (s < 0 || s >= rows) return -1;
             return drumSlotToPitch(s);
         }
-        return 127 - static_cast<int>((y - m_gy + m_scrollY) / m_rowH);
+        return 127 - static_cast<int>(std::floor((y - m_gy + m_scrollY) / m_rowH));
     }
 
     bool inPanel(float x, float y) const {
@@ -911,7 +962,7 @@ private:
         // Drum mode: total visible "pitch" range is just the 8 drums,
         // which usually fits the grid height entirely — clamp to 0
         // so vertical scroll is a no-op (no scroll bar / scroll bias).
-        const int pitchRows = m_drumMode ? kNumDrumRows : kNPitch;
+        const int pitchRows = m_drumMode ? drumRowCount() : kNPitch;
         float totalH = pitchRows * m_rowH;
         m_scrollY = std::clamp(m_scrollY, 0.0f, std::max(0.0f, totalH - gh));
         float totalW = maxBeats() * m_pxBeat;
@@ -1067,9 +1118,49 @@ private:
         if (m_onDrawVelocityChanged) m_onDrawVelocityChanged(drawVelocity());
     }
 
-    // Drum mode flag — toggled by App.cpp when the active clip's
-    // track has a DrumSynth instrument. See setDrumMode() above.
+    // Clone currently selected notes in place (for Ctrl+drag cloning)
+    // and switch selection to the fresh clones so the subsequent Move
+    // drag moves the clones while leaving the originals untouched.
+    int cloneSelectionInPlace(int primaryHit) {
+        if (!m_clip || m_selectedNotes.empty()) return primaryHit;
+        std::vector<midi::MidiNote> clones;
+        clones.reserve(m_selectedNotes.size());
+        midi::MidiNote primaryNote = m_clip->note(primaryHit);
+        for (int idx : m_selectedNotes) {
+            if (idx >= 0 && idx < m_clip->noteCount())
+                clones.push_back(m_clip->note(idx));
+        }
+        editClip([&](midi::MidiClip& c) {
+            for (const auto& n : clones) c.addNote(n);
+        });
+        m_selectedNotes.clear();
+        int newPrimary = primaryHit;
+        for (const auto& cn : clones) {
+            int found = -1;
+            for (int i = m_clip->noteCount() - 1; i >= 0; --i) {
+                if (m_selectedNotes.count(i)) continue;
+                const auto& n = m_clip->note(i);
+                if (n.pitch == cn.pitch &&
+                    std::abs(n.startBeat - cn.startBeat) < 1e-6 &&
+                    std::abs(n.duration - cn.duration) < 1e-6) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found >= 0) {
+                m_selectedNotes.insert(found);
+                if (cn.pitch == primaryNote.pitch &&
+                    std::abs(cn.startBeat - primaryNote.startBeat) < 1e-6) {
+                    newPrimary = found;
+                }
+            }
+        }
+        return newPrimary;
+    }
+
+    // Drum mode flag + custom rows (DrumSynth, DrumRack, DrumSlop).
     bool  m_drumMode = false;
+    std::vector<DrumRow> m_drumRows;
 };
 
 } // namespace fw2

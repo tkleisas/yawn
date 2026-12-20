@@ -22,6 +22,7 @@
 #include "instruments/DrawbarOrgan.h"
 #include "instruments/ElectricPiano.h"
 #include "instruments/PolivoksSynth.h"
+#include "instruments/BokontepPiano.h"
 
 #include "effects/AudioEffect.h"
 #include "effects/Reverb.h"
@@ -215,6 +216,8 @@ instrumentDescriptors() {
             [] { return std::make_unique<instruments::ElectricPiano>(); }},
         {"Polivoks 1982",     "polivoks",     "Polivoks 1982",       nullptr,
             [] { return std::make_unique<instruments::PolivoksSynth>(); }},
+        {"Bokontep Piano",    "bokontep_piano","Bokontep Piano",     nullptr,
+            [] { return std::make_unique<instruments::BokontepPiano>(); }},
     };
     return table;
 }

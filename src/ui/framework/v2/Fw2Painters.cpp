@@ -45,6 +45,7 @@
 #include "ui/Theme.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace yawn {
 namespace ui {
@@ -61,6 +62,52 @@ Color textColorFromToken(TextColorToken tok, const ThemePalette& p) {
         case TextColorToken::Dim:       return p.textDim;
     }
     return p.textPrimary;
+}
+
+// Draw centered text inside [boxX, boxX + boxW]; if the string is wider
+// than the box, clip to the box and smoothly ping-pong scroll left↔right
+// (pause → glide → pause → glide back) so labels never overlap neighbors.
+void drawClippedMarqueeText(Renderer2D& r, const TextMetrics& tm,
+                            const std::string& text,
+                            float boxX, float boxW, float textY,
+                            float fontSize, Color color) {
+    if (text.empty() || boxW <= 2.0f) return;
+    const float tw = tm.textWidth(text, fontSize);
+    const float lh = tm.lineHeight(fontSize);
+    const float pad = 2.0f;
+    const float availW = boxW - pad * 2.0f;
+    if (tw <= availW || availW <= 2.0f) {
+        const float tx = boxX + (boxW - tw) * 0.5f;
+        tm.drawText(r, text, tx, textY, fontSize, color);
+        return;
+    }
+
+    const float overflow = tw - availW;
+    constexpr float kSpeedPxPerSec = 22.0f;
+    constexpr float kPauseSec      = 1.2f;
+    const float glideSec = overflow / kSpeedPxPerSec;
+    const float halfCycle = kPauseSec + glideSec;
+    const float totalCycle = halfCycle * 2.0f;
+
+    static const auto kStartTime = std::chrono::steady_clock::now();
+    const float elapsed = std::chrono::duration<float>(
+        std::chrono::steady_clock::now() - kStartTime).count();
+    const float phase = std::fmod(elapsed, totalCycle);
+
+    float offset = 0.0f;
+    if (phase < kPauseSec) {
+        offset = 0.0f;
+    } else if (phase < halfCycle) {
+        offset = ((phase - kPauseSec) / glideSec) * overflow;
+    } else if (phase < halfCycle + kPauseSec) {
+        offset = overflow;
+    } else {
+        offset = overflow * (1.0f - (phase - halfCycle - kPauseSec) / glideSec);
+    }
+
+    r.pushClip(boxX + 1.0f, textY - 2.0f, boxW - 2.0f, lh + 6.0f);
+    tm.drawText(r, text, boxX + pad - offset, textY, fontSize, color);
+    r.popClip();
 }
 
 // ─── Label ──────────────────────────────────────────────────────────
@@ -121,29 +168,39 @@ void paintButton(Widget& w, UIContext& ctx) {
     const ThemePalette& p = theme().palette;
     const ThemeMetrics& m = theme().metrics;
 
-    // State-driven background color.
-    Color bg = p.controlBg;
-    if (!btn.isEnabled())         bg = Color{50, 50, 53, 255};
-    else if (btn.isHighlighted()) bg = btn.accentColor().value_or(p.accent);
-    else if (btn.isPressed())     bg = p.controlActive;
-    else if (btn.isHovered())     bg = p.controlHover;
+    // State-driven background + border color.
+    Color bg = p.panelBg;
+    Color borderCol = p.border;
+    if (!btn.isEnabled()) {
+        bg = p.controlBg;
+        borderCol = p.borderSubtle;
+    } else if (btn.isHighlighted()) {
+        bg = btn.accentColor().value_or(p.accentActive);
+        borderCol = btn.accentColor().value_or(p.accent);
+    } else if (btn.isPressed()) {
+        bg = p.controlActive;
+        borderCol = p.accent;
+    } else if (btn.isHovered()) {
+        bg = p.controlHover;
+        borderCol = Color::lerp(p.border, p.accent, 0.35f);
+    }
 
-    ctx.renderer->drawRoundedRect(b.x, b.y, b.w, b.h, m.cornerRadius, bg);
-    ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h, p.border, m.borderWidth);
+    ctx.renderer->drawRoundedRectWithBorder(
+        b.x, b.y, b.w, b.h, m.cornerRadius, bg, borderCol, m.borderWidth);
 
-    // Label centered.
+    // Label centered (with clipped ping-pong marquee if wider than button).
     if (ctx.textMetrics && !btn.label().empty()) {
         const float fontSize = m.fontSize;
-        const float tw = ctx.textMetrics->textWidth(btn.label(), fontSize);
         const float lh = ctx.textMetrics->lineHeight(fontSize);
-        const float tx = b.x + (b.w - tw) * 0.5f;
         const float ty = b.y + (b.h - lh) * 0.5f - lh * 0.15f;
 
         Color textColor = p.textPrimary;
-        if (!btn.isEnabled())         textColor = p.textDim;
-        else if (btn.isHighlighted()) textColor = p.textOnAccent;
+        if (!btn.isEnabled()) textColor = p.textDim;
+        else if (btn.isHighlighted() && btn.accentColor().has_value())
+            textColor = p.textOnAccent;
 
-        ctx.textMetrics->drawText(*ctx.renderer, btn.label(), tx, ty, fontSize, textColor);
+        drawClippedMarqueeText(*ctx.renderer, *ctx.textMetrics, btn.label(),
+                               b.x + 2.0f, b.w - 4.0f, ty, fontSize, textColor);
     }
 }
 
@@ -158,10 +215,11 @@ void paintFader(Widget& w, UIContext& ctx) {
     const ThemePalette& p = theme().palette;
     const FaderMetrics& fm = f.visualMetrics();
 
-    // Track — thin vertical bar centered horizontally, spans full height.
+    // Track — rounded vertical groove centered horizontally.
     const float trackX = b.x + (b.w - fm.trackWidth) * 0.5f;
-    const Color trackBg = f.trackColor().value_or(p.controlBg);
-    ctx.renderer->drawRect(trackX, b.y, fm.trackWidth, b.h, trackBg);
+    const Color trackBg = f.trackColor().value_or(p.elevated);
+    const float trackR = fm.trackWidth * 0.5f;
+    ctx.renderer->drawRoundedRectAA(trackX, b.y, fm.trackWidth, b.h, trackR, trackBg);
 
     // Value fill — colored portion of track from bottom up to handle.
     const float range = f.max() - f.min();
@@ -170,16 +228,21 @@ void paintFader(Widget& w, UIContext& ctx) {
     const float fillY = b.y + b.h - fillH;
     Color fillColor = p.accent;
     if (!f.isEnabled())      fillColor = p.textDim;
-    else if (f.isPressed())  fillColor = p.accentActive;
+    else if (f.isPressed())  fillColor = p.accentHover;
     else if (f.isHovered())  fillColor = p.accentHover;
-    ctx.renderer->drawRect(trackX, fillY, fm.trackWidth, fillH, fillColor);
+    ctx.renderer->drawRoundedRectAA(trackX, fillY, fm.trackWidth, fillH, trackR, fillColor);
 
-    // Handle — rect centered on fill top.
+    // Handle — crisp AA rounded cap with center indicator line.
     const float handleX = b.x + (b.w - fm.handleWidth) * 0.5f;
     const float handleY = b.y + (b.h - fm.handleHeight) * (1.0f - norm);
-    ctx.renderer->drawRect(handleX, handleY, fm.handleWidth, fm.handleHeight, fillColor);
-    ctx.renderer->drawRectOutline(handleX, handleY, fm.handleWidth, fm.handleHeight,
-                                   p.border, 1.0f);
+    const Color capBg = f.isPressed() ? p.elevated : p.surface;
+    const Color capBorder = f.isPressed() || f.isHovered() ? fillColor : p.border;
+    ctx.renderer->drawRoundedRectWithBorder(
+        handleX, handleY, fm.handleWidth, fm.handleHeight, 3.0f, capBg, capBorder, 1.2f);
+    ctx.renderer->drawLineAA(
+        handleX + 3.0f, handleY + fm.handleHeight * 0.5f,
+        handleX + fm.handleWidth - 3.0f, handleY + fm.handleHeight * 0.5f,
+        fillColor, 1.5f);
 }
 
 } // anon
@@ -197,15 +260,22 @@ static void paintDropDownButton(Widget& w, UIContext& ctx) {
     const ThemePalette& p = theme().palette;
     const ThemeMetrics& m = theme().metrics;
 
-    // State → background.
-    Color bg = p.controlBg;
-    if (!dd.isEnabled())      bg = Color{50, 50, 53, 255};
-    else if (dd.isOpen())     bg = p.controlActive;
-    else if (dd.isPressed())  bg = p.controlActive;
-    else if (dd.isHovered())  bg = p.controlHover;
+    // State → background + border (Bokontep-style rounded combo box).
+    Color bg = p.panelBg;
+    Color borderCol = p.border;
+    if (!dd.isEnabled()) {
+        bg = p.controlBg;
+        borderCol = p.borderSubtle;
+    } else if (dd.isOpen() || dd.isPressed()) {
+        bg = p.surface;
+        borderCol = p.accent;
+    } else if (dd.isHovered()) {
+        bg = p.controlHover;
+        borderCol = Color::lerp(p.border, p.accent, 0.35f);
+    }
 
-    ctx.renderer->drawRoundedRect(b.x, b.y, b.w, b.h, m.cornerRadius, bg);
-    ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h, p.border, m.borderWidth);
+    ctx.renderer->drawRoundedRectWithBorder(
+        b.x, b.y, b.w, b.h, m.cornerRadius, bg, borderCol, m.borderWidth);
 
     const float fontSize = m.fontSize;
     const float pad      = m.baseUnit * 2.0f;
@@ -228,26 +298,19 @@ static void paintDropDownButton(Widget& w, UIContext& ctx) {
         ctx.renderer->popClip();
     }
 
-    // Dropdown glyph: ▾ when closed / opening down, ▴ when opening up.
-    // The geometry is a small centered triangle drawn with drawTriangle.
+    // Dropdown chevron — warm accent stroke (Bokontep ComboBox style).
     if (ctx.renderer) {
-        const float gx = b.x + b.w - pad - fontSize * 0.5f;
+        const float gx = b.x + b.w - pad - fontSize * 0.45f;
         const float gy = b.y + b.h * 0.5f;
-        const float gw = fontSize * 0.35f;   // half-base
-        const float gh = fontSize * 0.28f;   // tip offset
-        Color gc = dd.isEnabled() ? p.textSecondary : p.textDim;
+        const float gw = fontSize * 0.28f;
+        const float gh = fontSize * 0.16f;
+        Color gc = dd.isEnabled() ? p.accent : p.textDim;
         if (dd.isOpen() && dd.popupOpensUpward()) {
-            // ▴ — tip up
-            ctx.renderer->drawTriangle(gx - gw, gy + gh * 0.5f,
-                                        gx + gw, gy + gh * 0.5f,
-                                        gx,      gy - gh * 0.5f,
-                                        gc);
+            ctx.renderer->drawLineAA(gx - gw, gy + gh, gx, gy - gh, gc, 1.8f);
+            ctx.renderer->drawLineAA(gx, gy - gh, gx + gw, gy + gh, gc, 1.8f);
         } else {
-            // ▾ — tip down
-            ctx.renderer->drawTriangle(gx - gw, gy - gh * 0.5f,
-                                        gx + gw, gy - gh * 0.5f,
-                                        gx,      gy + gh * 0.5f,
-                                        gc);
+            ctx.renderer->drawLineAA(gx - gw, gy - gh, gx, gy + gh, gc, 1.8f);
+            ctx.renderer->drawLineAA(gx, gy + gh, gx + gw, gy - gh, gc, 1.8f);
         }
     }
 }
@@ -260,13 +323,11 @@ static void paintDropDownPopup(const FwDropDown& dd, UIContext& ctx) {
     const ThemePalette& p = theme().palette;
     const ThemeMetrics& m = theme().metrics;
 
-    // Drop shadow — rendered as a slightly-offset, semi-transparent
-    // rectangle below the popup body.
-    ctx.renderer->drawRoundedRect(b.x + 2.0f, b.y + 3.0f, b.w, b.h,
-                                   m.cornerRadius, p.dropShadow);
-    // Popup body.
-    ctx.renderer->drawRoundedRect(b.x, b.y, b.w, b.h, m.cornerRadius, p.elevated);
-    ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h, p.border, m.borderWidth);
+    // Drop shadow + AA rounded popup body & border.
+    ctx.renderer->drawRoundedRectAA(b.x + 2.0f, b.y + 4.0f, b.w, b.h,
+                                     m.cornerRadius, p.dropShadow);
+    ctx.renderer->drawRoundedRectWithBorder(
+        b.x, b.y, b.w, b.h, m.cornerRadius, p.elevated, p.border, m.borderWidth);
 
     // Items — scissor to popup body so overlong text doesn't bleed.
     ctx.renderer->pushClip(b.x, b.y, b.w, b.h);
@@ -397,12 +458,11 @@ static void paintContextMenuLevels(
     for (const auto& L : levels) {
         const Rect& b = L.bounds;
 
-        // Drop shadow + body + border.
-        ctx.renderer->drawRoundedRect(b.x + 2.0f, b.y + 3.0f, b.w, b.h,
-                                       m.cornerRadius, p.dropShadow);
-        ctx.renderer->drawRoundedRect(b.x, b.y, b.w, b.h,
-                                       m.cornerRadius, p.elevated);
-        ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h, p.border, m.borderWidth);
+        // Drop shadow + AA rounded body & border.
+        ctx.renderer->drawRoundedRectAA(b.x + 2.0f, b.y + 4.0f, b.w, b.h,
+                                         m.cornerRadius, p.dropShadow);
+        ctx.renderer->drawRoundedRectWithBorder(
+            b.x, b.y, b.w, b.h, m.cornerRadius, p.elevated, p.border, m.borderWidth);
 
         // Clip items to body so long labels don't bleed.
         ctx.renderer->pushClip(b.x, b.y, b.w, b.h);
@@ -527,12 +587,11 @@ static void paintDialog(const DialogManager::State& s, UIContext& ctx) {
     const ThemePalette& p = theme().palette;
     const ThemeMetrics& m = theme().metrics;
 
-    // Drop shadow + body.
-    ctx.renderer->drawRoundedRect(b.x + 2.0f, b.y + 4.0f, b.w, b.h,
-                                   m.cornerRadius, p.dropShadow);
-    ctx.renderer->drawRoundedRect(b.x, b.y, b.w, b.h,
-                                   m.cornerRadius, p.surface);
-    ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h, p.border, m.borderWidth);
+    // Drop shadow + AA rounded body & border.
+    ctx.renderer->drawRoundedRectAA(b.x + 3.0f, b.y + 5.0f, b.w, b.h,
+                                     m.cornerRadius + 2.0f, p.dropShadow);
+    ctx.renderer->drawRoundedRectWithBorder(
+        b.x, b.y, b.w, b.h, m.cornerRadius + 2.0f, p.panelBg, p.border, m.borderWidth);
 
     // Clip text to body interior.
     ctx.renderer->pushClip(b.x, b.y, b.w, b.h);
@@ -772,53 +831,71 @@ static void paintToggle(Widget& w, UIContext& ctx) {
         const float trackY    = b.y + topPad;
         const float radius    = kTrackH * 0.5f;
 
-        Color trackCol = tog.state() ? accent : p.controlBg;
-        if (!tog.isEnabled()) trackCol = Color{50, 50, 53, 255};
-        else if (tog.isPressed())  trackCol = tog.state() ? p.accentActive : p.controlActive;
-        else if (tog.isHovered())  trackCol = tog.state() ? p.accentHover  : p.controlHover;
+        Color trackCol = tog.state() ? p.accentActive : p.controlBg;
+        Color trackBorder = tog.state() ? accent : p.border;
+        if (!tog.isEnabled()) {
+            trackCol = p.controlBg;
+            trackBorder = p.borderSubtle;
+        } else if (tog.isPressed()) {
+            trackCol = tog.state() ? accent : p.controlActive;
+        } else if (tog.isHovered()) {
+            trackCol = tog.state() ? Color::lerp(p.accentActive, accent, 0.35f) : p.controlHover;
+        }
 
-        ctx.renderer->drawRoundedRect(trackX, trackY, kTrackW, kTrackH, radius, trackCol);
-        ctx.renderer->drawRectOutline(trackX, trackY, kTrackW, kTrackH, p.border, m.borderWidth);
+        ctx.renderer->drawRoundedRectWithBorder(
+            trackX, trackY, kTrackW, kTrackH, radius, trackCol, trackBorder, m.borderWidth);
 
-        const float knobR  = kTrackH * 0.45f;
+        const float knobR  = kTrackH * 0.38f;
         const float knobCY = trackY + kTrackH * 0.5f;
-        const float inset  = kTrackH * 0.1f;
+        const float inset  = kTrackH * 0.14f;
         const float knobCX = tog.state()
             ? (trackX + kTrackW - inset - knobR)
             : (trackX + inset + knobR);
-        const Color knobCol = tog.isEnabled() ? p.elevated : p.textDim;
-        ctx.renderer->drawFilledCircle(knobCX, knobCY, knobR, knobCol, 16);
+        const Color knobCol = tog.isEnabled()
+            ? (tog.state() ? p.textPrimary : p.textSecondary)
+            : p.textDim;
+        ctx.renderer->drawCircleAA(knobCX, knobCY, knobR, knobCol);
 
         if (hasLabel) {
             const float fontSize = m.fontSize;
-            const float tw       = ctx.textMetrics->textWidth(tog.label(), fontSize);
-            const float tx       = b.x + (b.w - tw) * 0.5f;
             const float ty       = trackY + kTrackH + m.baseUnit * 0.5f - labelLh * 0.15f;
             const Color tc       = tog.isEnabled() ? p.textPrimary : p.textDim;
-            ctx.textMetrics->drawText(*ctx.renderer, tog.label(), tx, ty, fontSize, tc);
+            drawClippedMarqueeText(*ctx.renderer, *ctx.textMetrics, tog.label(),
+                                   b.x, b.w, ty, fontSize, tc);
         }
         return;
     }
 
-    // Button variant — rectangular fill.
-    Color bg = tog.state() ? accent : p.controlBg;
-    if (!tog.isEnabled()) bg = Color{50, 50, 53, 255};
-    else if (tog.isPressed()) bg = tog.state() ? p.accentActive : p.controlActive;
-    else if (tog.isHovered()) bg = tog.state() ? p.accentHover  : p.controlHover;
+    // Button variant — Bokontep-style pill toggle (muted gold fill + warm border when active).
+    const bool hasCustomAccent = tog.accentColor().has_value();
+    Color bg = tog.state()
+        ? (hasCustomAccent ? accent : p.accentActive)
+        : p.panelBg;
+    Color borderCol = tog.state() ? accent : p.border;
+    if (!tog.isEnabled()) {
+        bg = p.controlBg;
+        borderCol = p.borderSubtle;
+    } else if (tog.isPressed()) {
+        bg = tog.state() ? accent : p.controlActive;
+    } else if (tog.isHovered()) {
+        bg = tog.state()
+            ? Color::lerp(bg, p.accentHover, 0.25f)
+            : p.controlHover;
+    }
 
-    ctx.renderer->drawRoundedRect(b.x, b.y, b.w, b.h, m.cornerRadius, bg);
-    ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h, p.border, m.borderWidth);
+    ctx.renderer->drawRoundedRectWithBorder(
+        b.x, b.y, b.w, b.h, m.cornerRadius, bg, borderCol, m.borderWidth);
 
     if (ctx.textMetrics && !tog.label().empty()) {
         const float fontSize = m.fontSize;
-        const float tw = ctx.textMetrics->textWidth(tog.label(), fontSize);
         const float lh = ctx.textMetrics->lineHeight(fontSize);
-        const float tx = b.x + (b.w - tw) * 0.5f;
         const float ty = b.y + (b.h - lh) * 0.5f - lh * 0.15f;
-        Color textColor = p.textPrimary;
-        if (!tog.isEnabled())       textColor = p.textDim;
-        else if (tog.state())       textColor = p.textOnAccent;
-        ctx.textMetrics->drawText(*ctx.renderer, tog.label(), tx, ty, fontSize, textColor);
+        Color textColor = p.textSecondary;
+        if (!tog.isEnabled()) textColor = p.textDim;
+        else if (tog.state()) textColor = hasCustomAccent ? p.textOnAccent : p.textPrimary;
+        else if (tog.isHovered()) textColor = p.textPrimary;
+        drawClippedMarqueeText(*ctx.renderer, *ctx.textMetrics, tog.label(),
+                               b.x + 2.0f, b.w - 4.0f, ty, fontSize, textColor);
     }
 }
 
@@ -973,33 +1050,31 @@ static void paintKnob(Widget& w, UIContext& ctx) {
     const float cx           = b.x + b.w * 0.5f;
     const float cy           = b.y + discR;
 
-    // Arc thickness scales with diameter but floors at a sensible
-    // minimum so tiny compact knobs don't disappear.
-    const float arcThickness = std::max(2.0f, discDiameter * 0.08f);
+    // Bokontep-style rotary knob: smooth SDF rounded-cap arc track +
+    // active value arc + recessed inner cap with crisp border + AA pointer.
+    constexpr float kDegToRad = 3.14159265358979f / 180.0f;
+    const float arcThickness = std::max(2.6f, discDiameter * 0.105f);
+    const float arcCenterR   = discR - arcThickness * 0.5f - 0.5f;
     const float outerR       = discR;
-    const float innerR       = outerR - arcThickness;
+    const float innerR       = std::max(3.0f, arcCenterR - arcThickness * 0.5f - 1.5f);
 
-    // Pick arc geometry. Wrap-mode knobs use a full 360° sweep from
-    // 12 o'clock — no dead-zone gap at the bottom — so the user sees
-    // "this parameter has no endpoints".
     const bool  wrap         = k.wrapMode();
     const float arcStartDeg  = wrap ? kWrapStartDeg : kArcStartDeg;
     const float arcSweepDeg  = wrap ? kWrapSweepDeg : kArcSweepDeg;
 
-    // Background arc (full sweep).
-    fillArc(*ctx.renderer, cx, cy, innerR, outerR,
-             arcStartDeg, arcStartDeg + arcSweepDeg,
-             k.isEnabled() ? p.controlBg : Color{40, 40, 45, 255});
+    // Background track arc (rounded caps).
+    const Color trackCol = k.isEnabled() ? p.elevated : p.controlBg;
+    ctx.renderer->drawArcAA(
+        cx, cy, arcCenterR,
+        (arcStartDeg - 90.0f) * kDegToRad,
+        arcSweepDeg * kDegToRad,
+        arcThickness, trackCol);
 
     // Value → normalized t ∈ [0, 1].
     const float range = k.max() - k.min();
     const float t = (range > 0.0f) ? (k.value() - k.min()) / range : 0.0f;
 
-    // Filled arc — from min (or centre in bipolar) to current value.
-    // Wrap mode has no natural "start" — rather than shade an arbitrary
-    // slice we skip the fill and rely on the indicator line to show
-    // position. (Phase-like params read more naturally as a pointer
-    // than as a proportion.)
+    // Active value arc (rounded caps, brightens slightly on hover/drag).
     if (!wrap) {
         float fillFromDeg, fillToDeg;
         if (k.bipolar()) {
@@ -1011,17 +1086,28 @@ static void paintKnob(Widget& w, UIContext& ctx) {
             fillFromDeg = arcStartDeg;
             fillToDeg   = arcStartDeg + arcSweepDeg * t;
         }
-        const Color fillColor = k.isEnabled() ? accent : p.textDim;
-        fillArc(*ctx.renderer, cx, cy, innerR, outerR,
-                 fillFromDeg, fillToDeg, fillColor);
+        Color fillColor = k.isEnabled() ? accent : p.textDim;
+        if (k.isEnabled() && (k.isDragging() || k.isHovered())) {
+            fillColor = Color::lerp(fillColor, Color{255, 255, 255}, 0.15f);
+        }
+        const float sweepDeg = fillToDeg - fillFromDeg;
+        if (sweepDeg > 0.5f) {
+            ctx.renderer->drawArcAA(
+                cx, cy, arcCenterR,
+                (fillFromDeg - 90.0f) * kDegToRad,
+                sweepDeg * kDegToRad,
+                arcThickness, fillColor);
+        }
     }
 
-    // Inner disc — elevated fill inside the arc ring.
-    ctx.renderer->drawFilledCircle(cx, cy, innerR - 1.0f, p.elevated, 32);
+    // Inner knob cap (recessed slate disc + crisp border ring).
+    const float capR = innerR;
+    const Color capFill = k.isDragging() ? p.surface : p.panelBg;
+    const Color capBorder = k.isDragging() ? accent : p.border;
+    ctx.renderer->drawCircleAA(cx, cy, capR, capFill);
+    ctx.renderer->drawCircleOutlineAA(cx, cy, capR, capBorder, 1.2f);
 
-    // Detent tick marks — short notches at each detent's position on
-    // the outer edge of the ring so users can see where the snap
-    // zones are before they drag into one.
+    // Detent tick marks.
     if (!k.detents().empty() && range > 0.0f) {
         const Color tickCol = k.isEnabled() ? p.textSecondary : p.textDim;
         for (const auto& d : k.detents()) {
@@ -1031,84 +1117,78 @@ static void paintKnob(Widget& w, UIContext& ctx) {
             float tx0, ty0, tx1, ty1;
             angleToPoint(cx, cy, outerR,        dDeg, tx0, ty0);
             angleToPoint(cx, cy, outerR + 3.0f, dDeg, tx1, ty1);
-            ctx.renderer->drawLine(tx0, ty0, tx1, ty1, tickCol, 1.0f);
+            ctx.renderer->drawLineAA(tx0, ty0, tx1, ty1, tickCol, 1.2f);
         }
     }
 
-    // Indicator line — from just inside the arc ring toward the
-    // centre, pointing at current value.
-    const float indicatorR0 = innerR * 0.35f;
-    const float indicatorR1 = innerR * 0.9f;
+    // Crisp anti-aliased pointer tick.
+    const float indicatorR0 = capR * 0.28f;
+    const float indicatorR1 = capR * 0.84f;
     const float indDeg      = arcStartDeg + arcSweepDeg * t;
     float ix0, iy0, ix1, iy1;
     angleToPoint(cx, cy, indicatorR0, indDeg, ix0, iy0);
     angleToPoint(cx, cy, indicatorR1, indDeg, ix1, iy1);
     const Color indCol = k.isEnabled() ? p.textPrimary : p.textDim;
-    ctx.renderer->drawLine(ix0, iy0, ix1, iy1, indCol,
-                            std::max(1.5f, arcThickness * 0.4f));
+    ctx.renderer->drawLineAA(ix0, iy0, ix1, iy1, indCol,
+                              std::max(1.8f, discDiameter * 0.055f));
 
-    // Modulation overlay — thin secondary indicator at the modulated
-    // value, drawn inside the ring.
+    // Modulation overlay — smooth AA outer arc + dot marker.
     if (k.modulatedValue()) {
         const float modT = (range > 0.0f)
             ? (*k.modulatedValue() - k.min()) / range : 0.0f;
         const float modDeg = arcStartDeg + arcSweepDeg * modT;
         const Color modCol = k.modulationColor().value_or(p.modulation);
-
-        // Thin filled arc from primary to modulated position —
-        // visualizes the "excursion" the modulator is adding.
-        fillArc(*ctx.renderer, cx, cy,
-                 outerR + 1.0f, outerR + 1.0f + arcThickness * 0.6f,
-                 indDeg, modDeg, modCol);
-
-        // Small dot marker at the modulated position.
+        const float modSweep = modDeg - indDeg;
+        if (std::abs(modSweep) > 0.5f) {
+            ctx.renderer->drawArcAA(
+                cx, cy, outerR + 1.5f,
+                (indDeg - 90.0f) * kDegToRad,
+                modSweep * kDegToRad,
+                std::max(1.8f, arcThickness * 0.55f), modCol);
+        }
         float dotX, dotY;
-        angleToPoint(cx, cy, outerR + arcThickness * 0.4f + 1.0f, modDeg,
-                      dotX, dotY);
-        ctx.renderer->drawFilledCircle(dotX, dotY, arcThickness * 0.5f, modCol, 12);
+        angleToPoint(cx, cy, outerR + 1.5f, modDeg, dotX, dotY);
+        ctx.renderer->drawCircleAA(dotX, dotY, std::max(2.0f, arcThickness * 0.45f), modCol);
     }
 
-    // Label + value text below the disc.
+    // Label + value text below the disc (clipped + slow ping-pong marquee
+    // when a label or value exceeds the cell width so neighbors never collide).
     float textY = b.y + discDiameter + m.baseUnit * 0.5f;
     if (k.showLabel() && !k.label().empty() && ctx.textMetrics) {
         const float fontSize = m.fontSize;
         const float lh       = ctx.textMetrics->lineHeight(fontSize);
-        const float tw       = ctx.textMetrics->textWidth(k.label(), fontSize);
-        const float tx       = b.x + (b.w - tw) * 0.5f;
         const Color tc = k.isEnabled() ? p.textPrimary : p.textDim;
-        ctx.textMetrics->drawText(*ctx.renderer, k.label(), tx,
-                                   textY - lh * 0.15f, fontSize, tc);
+        drawClippedMarqueeText(*ctx.renderer, *ctx.textMetrics, k.label(),
+                               b.x, b.w, textY - lh * 0.15f, fontSize, tc);
         textY += lh + m.baseUnit * 0.25f;
     }
     if (k.showValue() && ctx.textMetrics) {
         const float fontSize = m.fontSizeSmall;
         const float lh       = ctx.textMetrics->lineHeight(fontSize);
-        // When editing, show the live buffer (possibly empty) so the
-        // user sees their typed characters; otherwise the formatted
-        // value. An editing knob also gets an accent-coloured rect
-        // behind the text so it's obviously a text field now.
         const bool editing   = k.isEditing();
         const std::string vs = editing ? k.editBuffer() : k.formattedValue();
         const float tw       = ctx.textMetrics->textWidth(vs, fontSize);
         const float tx       = b.x + (b.w - tw) * 0.5f;
         const float ty       = textY - lh * 0.15f;
         if (editing) {
-            // Subtle outlined field, accent-coloured. Gives users a
-            // visual confirmation that the knob has become editable.
             const float padX = m.baseUnit * 0.75f;
             const float padY = m.baseUnit * 0.1f;
             const float fieldW = std::max(tw, discDiameter * 0.6f) + padX * 2.0f;
             const float fieldX = b.x + (b.w - fieldW) * 0.5f;
             const float fieldY = ty - padY;
             const float fieldH = lh + padY * 2.0f;
-            ctx.renderer->drawRect(fieldX, fieldY, fieldW, fieldH, p.elevated);
-            ctx.renderer->drawRectOutline(fieldX, fieldY, fieldW, fieldH, accent,
-                                           1.0f);
+            ctx.renderer->drawRoundedRectWithBorder(
+                fieldX, fieldY, fieldW, fieldH, 4.0f, p.elevated, accent, 1.2f);
         }
         const Color tc = editing
             ? p.textPrimary
             : (k.isEnabled() ? p.textSecondary : p.textDim);
-        ctx.textMetrics->drawText(*ctx.renderer, vs, tx, ty, fontSize, tc);
+        if (editing) {
+            ctx.textMetrics->drawText(*ctx.renderer, vs, tx, ty, fontSize, tc);
+        } else {
+            drawClippedMarqueeText(*ctx.renderer, *ctx.textMetrics, vs,
+                                   b.x, b.w, ty, fontSize, tc);
+        }
 
         if (editing) {
             // Caret — a 1px vertical bar at the end of the buffer.
@@ -1412,15 +1492,14 @@ static void paintTextInput(Widget& w, UIContext& ctx) {
     const ThemePalette& p = theme().palette;
     const ThemeMetrics& m = theme().metrics;
 
-    // Background: elevated while editing, control-bg otherwise.
+    // Background: elevated while editing, recessed controlBg otherwise.
     const bool  editing = t.isEditing();
-    Color bg = t.isEnabled() ? p.controlBg : Color{40, 40, 45, 255};
-    if (editing)              bg = p.elevated;
+    Color bg = t.isEnabled() ? p.controlBg : p.background;
+    if (editing)              bg = p.surface;
     else if (t.isHovered())   bg = p.controlHover;
-    ctx.renderer->drawRect(b.x, b.y, b.w, b.h, bg);
-    ctx.renderer->drawRectOutline(b.x, b.y, b.w, b.h,
-                                   editing ? p.accent : p.border,
-                                   editing ? 1.5f : 1.0f);
+    ctx.renderer->drawRoundedRectWithBorder(
+        b.x, b.y, b.w, b.h, m.cornerRadius,
+        bg, editing ? p.accent : p.border, editing ? 1.5f : m.borderWidth);
 
     // Text / placeholder.
     if (!ctx.textMetrics) return;
@@ -1506,12 +1585,11 @@ static void paintMenuBar(Widget& w, UIContext& ctx) {
     const ThemeMetrics& m = theme().metrics;
     const float fs = m.fontSize;
 
-    // Bar background + bottom separator.
-    ctx.renderer->drawRect(b.x, b.y, b.w, b.h, Color{38, 38, 42, 255});
-    ctx.renderer->drawRect(b.x, b.y + b.h - 1.0f, b.w, 1.0f,
-                            Color{55, 55, 60, 255});
+    // Bar background + bottom hairline separator (theme-driven).
+    ctx.renderer->drawRect(b.x, b.y, b.w, b.h, p.background);
+    ctx.renderer->drawRect(b.x, b.y + b.h - 1.0f, b.w, 1.0f, p.borderSubtle);
 
-    // Per-title strips. Highlight open (accent) / hovered (soft).
+    // Per-title strips with smooth AA pill highlight.
     const int openIdx  = mb.openIndex();
     const int hoverIdx = mb.hoverIndex();
     for (int i = 0; i < static_cast<int>(mb.titleStrips().size()); ++i) {
@@ -1519,10 +1597,14 @@ static void paintMenuBar(Widget& w, UIContext& ctx) {
         const float tx = b.x + s.x;
         const bool active = (i == openIdx);
         const bool hover  = (i == hoverIdx) && !active;
-        if (active || hover) {
-            const Color bg = active ? Color{60, 60, 65, 255}
-                                    : Color{50, 50, 55, 255};
-            ctx.renderer->drawRect(tx, b.y, s.w, b.h - 1.0f, bg);
+        if (active) {
+            ctx.renderer->drawRoundedRectWithBorder(
+                tx + 1.0f, b.y + 2.0f, s.w - 2.0f, b.h - 5.0f,
+                4.0f, p.accentActive, p.accent, 1.0f);
+        } else if (hover) {
+            ctx.renderer->drawRoundedRectAA(
+                tx + 1.0f, b.y + 2.0f, s.w - 2.0f, b.h - 5.0f,
+                4.0f, p.controlHover);
         }
         // Centre the label within its strip.
         if (ctx.textMetrics) {
@@ -1530,8 +1612,8 @@ static void paintMenuBar(Widget& w, UIContext& ctx) {
             const float tw = ctx.textMetrics->textWidth(s.label, fs);
             const float cx = tx + (s.w - tw) * 0.5f;
             const float cy = b.y + (b.h - lh) * 0.5f - lh * 0.15f;
-            ctx.textMetrics->drawText(*ctx.renderer, s.label, cx, cy, fs,
-                                       p.textPrimary);
+            const Color tc = (active || hover) ? p.textPrimary : p.textSecondary;
+            ctx.textMetrics->drawText(*ctx.renderer, s.label, cx, cy, fs, tc);
         }
     }
 }
@@ -1741,10 +1823,10 @@ static void paintTabView(Widget& w, UIContext& ctx) {
 
     // Strip background + bottom divider.
     const float stripH = tv.tabStripHeight();
-    ctx.renderer->drawRect(b.x, b.y, b.w, stripH, p.panelBg);
-    ctx.renderer->drawRect(b.x, b.y + stripH - 1.0f, b.w, 1.0f, p.border);
+    ctx.renderer->drawRect(b.x, b.y, b.w, stripH, p.background);
+    ctx.renderer->drawRect(b.x, b.y + stripH - 1.0f, b.w, 1.0f, p.borderSubtle);
 
-    // Each tab button.
+    // Bokontep-style rounded pill tabs.
     const int active = tv.activeTabIndex();
     const int hover  = tv.hoverIndex();
     const float fontSize = tm.fontSize;
@@ -1757,17 +1839,23 @@ static void paintTabView(Widget& w, UIContext& ctx) {
         const bool isActive = (i == active);
         const bool isHover  = (i == hover) && !isActive;
 
-        Color bg;
-        if (isActive)     bg = p.surface;
-        else if (isHover) bg = p.controlHover;
-        else              bg = p.controlBg;
-        ctx.renderer->drawRect(sr.x, sr.y, sr.w, sr.h, bg);
+        const float padX = 2.0f;
+        const float padY = 3.0f;
+        const float pw = std::max(4.0f, sr.w - padX * 2.0f);
+        const float ph = std::max(4.0f, sr.h - padY * 2.0f);
 
-        // Right-edge separator between inactive tabs.
-        if (!isActive) {
-            ctx.renderer->drawRect(sr.x + sr.w - 1.0f, sr.y + 4.0f,
-                                    1.0f, sr.h - 8.0f, p.borderSubtle);
+        Color bg = p.panelBg;
+        Color borderCol = p.borderSubtle;
+        if (isActive) {
+            bg = p.accentActive;
+            borderCol = p.accent;
+        } else if (isHover) {
+            bg = p.controlHover;
+            borderCol = p.border;
         }
+        ctx.renderer->drawRoundedRectWithBorder(
+            sr.x + padX, sr.y + padY, pw, ph, tm.cornerRadius,
+            bg, borderCol, tm.borderWidth);
 
         // Label centered.
         if (ctx.textMetrics && !t.label.empty()) {
@@ -1775,15 +1863,9 @@ static void paintTabView(Widget& w, UIContext& ctx) {
             const float tw = ctx.textMetrics->textWidth(t.label, fontSize);
             const float tx = sr.x + (sr.w - tw) * 0.5f;
             const float ty = sr.y + (sr.h - lh) * 0.5f - lh * 0.15f;
-            const Color tc = isActive ? p.textPrimary : p.textSecondary;
+            const Color tc = isActive ? p.textPrimary : (isHover ? p.textPrimary : p.textSecondary);
             ctx.textMetrics->drawText(*ctx.renderer, t.label, tx, ty,
                                        fontSize, tc);
-        }
-
-        // Active-tab indicator bar — accent colored, 2 px at bottom.
-        if (isActive) {
-            ctx.renderer->drawRect(sr.x, sr.y + sr.h - 2.0f,
-                                    sr.w, 2.0f, p.accent);
         }
     }
 }

@@ -422,6 +422,7 @@ set(YAWN_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/instruments/DrawbarOrgan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/instruments/ElectricPiano.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/instruments/PolivoksSynth.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/instruments/BokontepPiano.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/NeuralAmp.cpp
     # Audio effects (implementations split from headers)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/effects/Reverb.cpp
@@ -543,6 +544,12 @@ target_link_libraries(yawn_core PUBLIC
 if(YAWN_VST3)
     target_link_libraries(yawn_core PUBLIC vst3_hosting)
     target_compile_definitions(yawn_core PUBLIC YAWN_HAS_VST3=1)
+endif()
+
+# Temporary NOP-72 host probe.
+if(YAWN_VST3)
+    add_executable(nop_probe2 tools/nop_probe2.cpp)
+    target_link_libraries(nop_probe2 PRIVATE yawn_core)
 endif()
 
 # NAM (Neural Amp Modeler) link — only when YAWN_HAS_NAM resolved.

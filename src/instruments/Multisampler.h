@@ -5,6 +5,7 @@
 
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
+#include "instruments/ModMatrix.h"
 #include "instruments/SampleData.h"
 #include "effects/FreqMap.h"
 #include <array>
@@ -23,7 +24,7 @@ class Multisampler : public Instrument {
 public:
     static constexpr int kMaxVoices = 16;
     static constexpr int kMaxZones  = 128;
-    static constexpr int kParamCount = 14;
+    static constexpr int kParamCount = 23;
 
     // Cutoff stored normalized 0..1, log-mapped to 20..20000 Hz.
     static float cutoffNormToHz(float x) { return effects::logNormToHz(x, 20.0f, 20000.0f); }
@@ -47,6 +48,12 @@ public:
         kGlide,            // 0–1 s (portamento)
         kVelCrossfade,     // 0–1 (velocity layer crossfade amount)
         kVolume,           // 0–1
+        // Extended filter type + built-in LFO & 2-slot Mod Matrix
+        kFilterType,       // 0=LP, 1=HP, 2=BP
+        kLfoShape,         // 0..4 (Sin/Tri/Saw/Sqr/S&H)
+        kLfoRate,          // 0.1..20 Hz
+        kModSrc1, kModDst1, kModAmt1,
+        kModSrc2, kModDst2, kModAmt2,
     };
 
     // ── Zone definition ──
@@ -194,6 +201,15 @@ public:
             {"Glide",         0.0f,    1.0f,  0.0f,   "s",   false},
             {"Vel Crossfade", 0.0f,    1.0f,  0.0f,   "",    false},
             {"Volume",        0.0f,    1.0f,  0.8f,   "",    false, false, WidgetHint::DentedKnob},
+            {"Filter Type",   0.0f,    2.0f,  0.0f,   "",    false, false, WidgetHint::StepSelector, kFilterTypeLabels, 3},
+            {"LFO Shape",     0.0f,    4.0f,  0.0f,   "",    false, false, WidgetHint::StepSelector, kModLfoShapeLabels, 5},
+            {"LFO Rate",      0.1f,   20.0f,  2.0f,   "Hz",  false},
+            {"Mod1 Src",      0.0f,    5.0f,  1.0f,   "",    false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod1 Dst",      0.0f,    5.0f,  1.0f,   "",    false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod1 Amt",     -1.0f,    1.0f,  0.0f,   "",    false, false, WidgetHint::DentedKnob},
+            {"Mod2 Src",      0.0f,    5.0f,  2.0f,   "",    false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod2 Dst",      0.0f,    5.0f,  1.0f,   "",    false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod2 Amt",     -1.0f,    1.0f,  0.0f,   "",    false, false, WidgetHint::DentedKnob},
         };
         return info[std::clamp(index, 0, kParamCount - 1)];
     }
@@ -261,6 +277,8 @@ private:
     // ── State ──
     float m_params[kParamCount] = {};
     Voice m_voices[kMaxVoices] = {};
+    ModLfo m_lfo;
+    float  m_modWheel = 0.0f;
 
     std::shared_ptr<Zone> m_zones[kMaxZones];
     int m_zoneCount = 0;

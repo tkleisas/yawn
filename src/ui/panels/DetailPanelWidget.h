@@ -1882,9 +1882,15 @@ private:
         std::vector<GroupedKnobBody::ParamDesc> params(count);
         for (int p = 0; p < count; ++p) {
             auto& info = inst->parameterInfo(p);
+            std::vector<std::string> labels;
+            if (info.valueLabels && info.valueLabelCount > 0) {
+                labels.reserve(info.valueLabelCount);
+                for (int li = 0; li < info.valueLabelCount; ++li)
+                    labels.emplace_back(info.valueLabels[li]);
+            }
             params[p] = {p, info.name, info.unit ? info.unit : "",
                          info.minValue, info.maxValue, info.defaultValue,
-                         info.isBoolean, info.formatFn};
+                         info.isBoolean, info.formatFn, std::move(labels)};
         }
 
         auto* body = new GroupedKnobBody();
@@ -1957,9 +1963,15 @@ private:
         std::vector<GroupedKnobBody::ParamDesc> params(count);
         for (int p = 0; p < count; ++p) {
             const auto& info = fx->parameterInfo(p);
+            std::vector<std::string> labels;
+            if (info.valueLabels && info.valueLabelCount > 0) {
+                labels.reserve(info.valueLabelCount);
+                for (int li = 0; li < info.valueLabelCount; ++li)
+                    labels.emplace_back(info.valueLabels[li]);
+            }
             params[p] = {p, info.name, info.unit ? info.unit : "",
                          info.minValue, info.maxValue, info.defaultValue,
-                         info.isBoolean, info.formatFn};
+                         info.isBoolean, info.formatFn, std::move(labels)};
         }
         auto* body = new GroupedKnobBody();
         body->configure(setup.config, params);

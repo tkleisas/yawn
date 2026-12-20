@@ -124,29 +124,35 @@ public:
         // case DPI/font changed after the last onLayout.
         recomputePresetRect(m_bounds, ctx);
 
+        const auto& pal = theme().palette;
+        const auto& met = theme().metrics;
         const float x = m_bounds.x, y = m_bounds.y, w = m_bounds.w;
 
-        const Color bg = m_bypassed ? Color{30, 30, 34, 255}
-                                     : Color{36, 36, 42, 255};
-        r.drawRect(x, y, w, kHeaderH, bg);
+        // Subtle elevated header band + bottom hairline divider.
+        const Color bg = m_bypassed ? pal.controlBg : pal.surface;
+        r.drawRoundedRectAA(x + 1.5f, y + 1.5f, w - 3.0f, kHeaderH - 1.5f,
+                            std::max(0.0f, met.cornerRadius - 1.0f), bg);
+        r.drawRect(x + 2.0f, y + kHeaderH - 1.0f, w - 4.0f, 1.0f, pal.borderSubtle);
 
+        // Category accent stripe along the top edge.
         Color stripe = deviceColor();
         if (m_bypassed) { stripe.r /= 2; stripe.g /= 2; stripe.b /= 2; }
-        r.drawRect(x, y, w, kStripeH, stripe);
+        r.drawRoundedRectAA(x + 4.0f, y + 2.0f, w - 8.0f, kStripeH, 1.5f, stripe);
 
         auto* tm = ctx.textMetrics;
 
         // Expand/collapse toggle
         const char* tog = m_expanded ? "\xe2\x96\xbc" : "\xe2\x96\xb6";
         if (tm) tm->drawText(r, tog, m_expandBtn.x, m_expandBtn.y,
-                              kFsSmall, ::yawn::ui::Theme::textSecondary);
+                              kFsSmall, pal.textSecondary);
 
-        // Bypass pill
-        const Color bpBg  = m_bypassed ? Color{100, 40, 40, 255}
-                                        : Color{40, 100, 40, 255};
-        const Color bpTxt = m_bypassed ? Color{220, 120, 120, 255}
-                                        : Color{120, 220, 120, 255};
-        r.drawRect(m_bypassBtn.x, m_bypassBtn.y, kBypassW, kBtnSize, bpBg);
+        // Bypass pill — crisp AA rounded pill using semantic theme colors.
+        const Color bpBg  = m_bypassed ? pal.controlBg : pal.accentActive;
+        const Color bpBrd = m_bypassed ? pal.borderSubtle : pal.accent;
+        const Color bpTxt = m_bypassed ? pal.textDim : pal.textPrimary;
+        r.drawRoundedRectWithBorder(
+            m_bypassBtn.x, m_bypassBtn.y, kBypassW, kBtnSize,
+            4.0f, bpBg, bpBrd, 1.0f);
         if (tm) {
             const char* bpLabel = m_bypassed ? "Off" : "On";
             const float bpLabelW = tm->textWidth(bpLabel, kFsTiny);
@@ -156,47 +162,41 @@ public:
         }
 
         // Device name
-        const Color nameC = m_bypassed ? ::yawn::ui::Theme::textDim
-                                         : ::yawn::ui::Theme::textPrimary;
+        const Color nameC = m_bypassed ? pal.textDim : pal.textPrimary;
         const float nameX = x + 22 + kBypassW + 6;
         if (tm) tm->drawText(r, m_name, nameX, m_expandBtn.y, kFsMed, nameC);
 
         // VST3 editor button
         if (m_showEditor) {
-            r.drawRect(m_editorBtn.x, m_editorBtn.y, m_editorBtn.w, m_editorBtn.h,
-                       Color{40, 70, 110, 255});
-            r.drawRectOutline(m_editorBtn.x, m_editorBtn.y, m_editorBtn.w, m_editorBtn.h,
-                              Color{90, 140, 200, 255});
+            r.drawRoundedRectWithBorder(
+                m_editorBtn.x, m_editorBtn.y, m_editorBtn.w, m_editorBtn.h,
+                4.0f, pal.controlBg, pal.modulation, 1.0f);
             if (tm) {
                 const float tw = tm->textWidth("UI", kFsTiny);
                 tm->drawText(r, "UI",
                              m_editorBtn.x + (m_editorBtn.w - tw) * 0.5f,
-                             m_editorBtn.y + 3, kFsTiny, Color{190, 220, 255, 255});
+                             m_editorBtn.y + 3, kFsTiny, pal.modulation);
             }
         }
 
         // Remove button
         if (m_removable) {
-            r.drawRect(m_removeBtn.x, m_removeBtn.y, kBtnSize, kBtnSize,
-                       Color{60, 30, 30, 255});
+            r.drawRoundedRectWithBorder(
+                m_removeBtn.x, m_removeBtn.y, kBtnSize, kBtnSize,
+                4.0f, pal.controlBg, pal.borderSubtle, 1.0f);
             if (tm) tm->drawText(r, "X",
                                   m_removeBtn.x + 4, m_removeBtn.y + 3,
-                                  kFsSmall, Color{200, 100, 100, 255});
+                                  kFsSmall, pal.error);
         }
 
-        // Preset drop-down. The button auto-sizes to the label, but when
-        // clamped to the strip width a long preset name overflows — clip
-        // it to the button and billboard-scroll it (pause, slide, pause).
+        // Preset drop-down pill.
         {
-            const Color pbBg  = {55, 55, 68, 255};
-            const Color pbBrd = {100, 100, 120, 255};
-            r.drawRect(m_presetBtn.x, m_presetBtn.y,
-                       m_presetBtn.w, m_presetBtn.h, pbBg);
-            r.drawRectOutline(m_presetBtn.x, m_presetBtn.y,
-                              m_presetBtn.w, m_presetBtn.h, pbBrd);
+            r.drawRoundedRectWithBorder(
+                m_presetBtn.x, m_presetBtn.y, m_presetBtn.w, m_presetBtn.h,
+                4.0f, pal.controlBg, pal.border, 1.0f);
             if (tm) {
                 const std::string label = presetButtonLabel();
-                const Color tc{200, 200, 210, 255};
+                const Color tc = pal.textSecondary;
                 const float tx     = m_presetBtn.x + 4;
                 const float availW = m_presetBtn.w - 8.0f;
                 const float labelW = tm->textWidth(label, kFsSmall);

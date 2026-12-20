@@ -71,19 +71,19 @@ public:
         auto& r = *ctx.renderer;
         auto* tm = ctx.textMetrics;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{18, 18, 24, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         const float pad = 6.0f;
         const float fs  = 9.0f * (48.0f / 26.0f);          // ≈ 16.6 px
         const float titleFs = 11.0f * (48.0f / 26.0f);     // ≈ 20 px
 
-        // Title row: "IMPULSE RESPONSE"
+        // Title row: "IR"
         if (tm)
             tm->drawText(r, "IR", m_bounds.x + pad, m_bounds.y + 4,
-                          titleFs, Color{180, 180, 200, 255});
+                          titleFs, pal.accent);
 
         // Filename area below the title.
         const float nameY = m_bounds.y + 4 + titleFs + 4;
@@ -91,9 +91,7 @@ public:
             const std::string display = m_irName.empty()
                 ? std::string("(no IR loaded)") : m_irName;
             tm->drawText(r, display, m_bounds.x + pad, nameY, fs,
-                          m_irName.empty()
-                            ? Color{120, 120, 140, 220}
-                            : Color{220, 220, 235, 255});
+                          m_irName.empty() ? pal.textDim : pal.textPrimary);
         }
 
         // Waveform thumbnail strip below the filename.
@@ -103,8 +101,7 @@ public:
         const float waveX = m_bounds.x + pad;
         const float waveW = m_bounds.w - pad * 2;
         if (waveW > 4 && waveH > 4) {
-            r.drawRect(waveX, waveY, waveW, waveH,
-                       Color{12, 12, 16, 255});
+            r.drawRoundedRectAA(waveX, waveY, waveW, waveH, 3.0f, pal.background);
             if (m_waveData && m_waveLen > 1 && waveW > 2) {
                 const float midY = waveY + waveH * 0.5f;
                 const float halfH = waveH * 0.5f - 1.0f;

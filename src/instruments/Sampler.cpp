@@ -15,6 +15,8 @@ void Sampler::reset() {
         v.active = false; v.env.reset();
         v.filterLow = v.filterBand = 0.0f;
     }
+    m_lfo.reset();
+    m_modWheel = 0.0f;
     m_voiceCounter = 0;
 }
 
@@ -59,9 +61,13 @@ void Sampler::process(float* buffer, int numFrames, int numChannels,
         const auto& msg = midi[i];
         if (msg.isNoteOn()) noteOn(msg.note, msg.velocity, msg.channel, sampleFrames);
         else if (msg.isNoteOff()) noteOff(msg.note, msg.channel);
-        else if (msg.isCC() && msg.ccNumber == 123) {
-            for (auto& v : m_voices)
-                if (v.active) { v.env.gate(false); }
+        else if (msg.isCC()) {
+            if (msg.ccNumber == 1) {
+                m_modWheel = static_cast<float>(msg.value >> 25) / 127.0f;
+            } else if (msg.ccNumber == 123) {
+                for (auto& v : m_voices)
+                    if (v.active) { v.env.gate(false); }
+            }
         }
     }
 
@@ -69,34 +75,73 @@ void Sampler::process(float* buffer, int numFrames, int numChannels,
     int loopStartFrame = static_cast<int>(m_loopStart * sampleFrames);
     int loopEndFrame   = static_cast<int>(m_loopEnd * sampleFrames);
     if (loopEndFrame <= loopStartFrame) loopEndFrame = sampleFrames;
-    bool looping = (m_loopStart > 0.001f || m_loopEnd < 0.999f);
+    const bool pingPong = (m_loopMode == 2);
+    const bool looping  = (m_loopMode >= 1) || (m_loopStart > 0.001f || m_loopEnd < 0.999f);
+    const double tuneMult = std::pow(2.0, (m_transpose + m_fineTune * 0.01) / 12.0);
+
+    // Advance shared LFO once per block (per-sample rate scaled by numFrames)
+    const float lfoVal = m_lfo.process(m_sampleRate / std::max(1, numFrames), m_lfoRate, m_lfoShape);
 
     for (int v = 0; v < kMaxVoices; ++v) {
         auto& voice = m_voices[v];
         if (!voice.active) continue;
 
+        ModInputs modIn{};
+        modIn.lfo      = lfoVal;
+        modIn.velocity = voice.velocity;
+        modIn.keytrack = std::clamp((static_cast<float>(voice.note) - 60.0f) / 48.0f, -1.0f, 1.0f);
+        modIn.modWheel = m_modWheel;
+        modIn.env      = voice.env.level();
+        const ModOutputs mod = evalModMatrix(m_modSlots, modIn);
+
+        const float effCutoffNorm = std::clamp(m_filterCutoff + mod.cutoff, 0.0f, 1.0f);
+        const float effReso       = std::clamp(m_filterResonance + mod.resonance, 0.0f, 1.0f);
+        const double pitchModMult = std::pow(2.0, static_cast<double>(mod.pitchSemi) / 12.0);
+        const double stepSpeed    = voice.playSpeed * tuneMult * pitchModMult;
+        const float ampMod        = std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+        const float pan           = std::clamp(mod.pan, -1.0f, 1.0f);
+        const float panL          = std::sqrt(0.5f * (1.0f - pan));
+        const float panR          = std::sqrt(0.5f * (1.0f + pan));
+
+        const float cutoffHz = cutoffNormToHz(effCutoffNorm);
+        const float f = std::min(2.0f * cutoffHz / (float)m_sampleRate, 0.99f);
+        const float q = 1.0f - effReso * 0.98f;
+
         for (int i = 0; i < numFrames; ++i) {
             int pos0 = (int)voice.playPos;
+            const int dir = pingPong ? voice.playDir : (m_reverse ? -1 : 1);
 
             // Handle loop/end boundaries
             if (looping) {
-                if (!m_reverse && pos0 >= loopEndFrame) {
-                    voice.playPos = loopStartFrame;
-                    pos0 = loopStartFrame;
-                } else if (m_reverse && pos0 < loopStartFrame) {
-                    voice.playPos = loopEndFrame - 1;
-                    pos0 = loopEndFrame - 1;
+                if (dir > 0 && pos0 >= loopEndFrame) {
+                    if (pingPong) {
+                        voice.playDir = -1;
+                        voice.playPos = loopEndFrame - 1;
+                        pos0 = loopEndFrame - 1;
+                    } else {
+                        voice.playPos = loopStartFrame;
+                        pos0 = loopStartFrame;
+                    }
+                } else if (dir < 0 && pos0 < loopStartFrame) {
+                    if (pingPong) {
+                        voice.playDir = 1;
+                        voice.playPos = loopStartFrame;
+                        pos0 = loopStartFrame;
+                    } else {
+                        voice.playPos = loopEndFrame - 1;
+                        pos0 = loopEndFrame - 1;
+                    }
                 }
             } else {
-                if (!m_reverse && pos0 >= sampleFrames) {
+                if (dir > 0 && pos0 >= sampleFrames) {
                     voice.active = false; break;
-                } else if (m_reverse && pos0 < 0) {
+                } else if (dir < 0 && pos0 < 0) {
                     voice.active = false; break;
                 }
             }
 
             pos0 = std::clamp(pos0, 0, sampleFrames - 1);
-            int pos1 = std::clamp(pos0 + (m_reverse ? -1 : 1), 0, sampleFrames - 1);
+            int pos1 = std::clamp(pos0 + dir, 0, sampleFrames - 1);
             float frac = (float)(voice.playPos - pos0);
             if (frac < 0) frac = -frac;
 
@@ -113,14 +158,13 @@ void Sampler::process(float* buffer, int numFrames, int numChannels,
             sL *= m_sampleGain;
             sR *= m_sampleGain;
 
-            // SVF filter
-            const float cutoffHz = cutoffNormToHz(m_filterCutoff);
-            float f = std::min(2.0f * cutoffHz / (float)m_sampleRate, 0.99f);
-            float q = 1.0f - m_filterResonance * 0.98f;
+            // Multimode SVF filter (LP / HP / BP)
             float highL = sL - voice.filterLow - q * voice.filterBand;
             voice.filterBand += f * highL;
             voice.filterLow  += f * voice.filterBand;
             float filteredL = voice.filterLow;
+            if (m_filterType == 1)      filteredL = highL;
+            else if (m_filterType == 2) filteredL = voice.filterBand;
             if (sampleChannels > 1) {
                 float filterRatio = (std::abs(sL) > 0.0001f) ? filteredL / sL : 1.0f;
                 sR *= filterRatio;
@@ -130,13 +174,13 @@ void Sampler::process(float* buffer, int numFrames, int numChannels,
             sL = filteredL;
 
             float env = voice.env.process();
-            float gain = env * voice.velocity * m_volume;
+            float gain = env * voice.velocity * m_volume * ampMod;
 
-            buffer[i * numChannels + 0] += sL * gain;
+            buffer[i * numChannels + 0] += sL * gain * panL * 1.41421356f;
             if (numChannels > 1)
-                buffer[i * numChannels + 1] += sR * gain;
+                buffer[i * numChannels + 1] += sR * gain * panR * 1.41421356f;
 
-            voice.playPos += m_reverse ? -voice.playSpeed : voice.playSpeed;
+            voice.playPos += (dir > 0) ? stepSpeed : -stepSpeed;
         }
 
         if (voice.env.isIdle())
@@ -156,6 +200,7 @@ void Sampler::noteOn(uint8_t note, uint16_t vel16, uint8_t ch, int sampleFrames)
     else
         v.playPos = static_cast<double>(m_loopStart * sampleFrames);
     v.playSpeed = std::pow(2.0, ((int)note - m_rootNote) / 12.0);
+    v.playDir = m_reverse ? -1 : 1;
     v.startOrder = m_voiceCounter++;
     v.filterLow = v.filterBand = 0.0f;
     v.env.setADSR(m_attack, m_decay, m_sustain, m_release);

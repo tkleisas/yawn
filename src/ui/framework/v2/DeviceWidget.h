@@ -148,6 +148,7 @@ public:
 
     DeviceWidget() {
         setName("DeviceWidget");
+        setAutoCaptureOnUnhandledPress(false);
 
         m_knobGrid.setCellSize(kKnobSize + kKnobSpacing, kCellHeight);
         m_knobGrid.setMaxRows(kMaxKnobRows);
@@ -454,10 +455,15 @@ public:
         if (!ctx.renderer) return;
         auto& r = *ctx.renderer;
 
-        // Device background
-        const Color bg = isBypassed() ? Color{30, 30, 34, 255}
-                                       : Color{36, 36, 42, 255};
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h, bg);
+        // Device card background — elevated slate card with crisp AA border.
+        const auto& pal = theme().palette;
+        const auto& met = theme().metrics;
+        const Color bg = isBypassed() ? pal.controlBg : pal.panelBg;
+        const Color brd = isBypassed() ? pal.borderSubtle : pal.border;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x + 1.0f, m_bounds.y + 1.0f,
+            m_bounds.w - 2.0f, m_bounds.h - 2.0f,
+            met.cornerRadius, bg, brd, met.borderWidth);
 
         m_header.render(ctx);
 
@@ -559,10 +565,7 @@ public:
             MouseEvent ev = e;
             ev.lx = e.x - v2w->bounds().x;
             ev.ly = e.y - v2w->bounds().y;
-            v2w->dispatchMouseDown(ev);
-            m_v2Dragging = v2w;
-            captureMouse();
-            return true;
+            return v2w->dispatchMouseDown(ev);
         };
 
         // Custom panel — interactive panels (SplineEQ display, future
@@ -576,7 +579,6 @@ public:
             if (e.x >= cb.x && e.x < cb.x + cb.w &&
                 e.y >= cb.y && e.y < cb.y + cb.h) {
                 if (m_customPanel->dispatchMouseDown(e)) {
-                    m_v2Dragging = m_customPanel.get();
                     return true;
                 }
             }
@@ -628,29 +630,30 @@ public:
     }
 
     bool onMouseUp(MouseEvent& e) override {
+        // Captured child (knob, toggle, step selector, custom panel/body)
+        // MUST receive mouse-up BEFORE header hit-testing — dragging a
+        // knob upward routinely crosses into m_header.bounds(), and
+        // returning early on the header would leave the knob stuck.
+        if (Widget* cap = Widget::capturedWidget(); cap && cap != this) {
+            MouseEvent ev = e;
+            ev.lx = e.x - cap->bounds().x;
+            ev.ly = e.y - cap->bounds().y;
+            cap->dispatchMouseUp(ev);
+            return true;
+        }
+
         if (rectContains(m_header.bounds(), e.x, e.y))
             return m_header.dispatchMouseUp(e);
 
-        if (!m_expanded) return false;
-
-        if (m_v2Dragging) {
-            MouseEvent ev = e;
-            ev.lx = e.x - m_v2Dragging->bounds().x;
-            ev.ly = e.y - m_v2Dragging->bounds().y;
-            m_v2Dragging->dispatchMouseUp(ev);
-            m_v2Dragging = nullptr;
-            releaseMouse();
-            return true;
-        }
         return false;
     }
 
     bool onMouseMove(MouseMoveEvent& e) override {
-        if (m_v2Dragging) {
+        if (Widget* cap = Widget::capturedWidget(); cap && cap != this) {
             MouseMoveEvent ev = e;
-            ev.lx = e.x - m_v2Dragging->bounds().x;
-            ev.ly = e.y - m_v2Dragging->bounds().y;
-            m_v2Dragging->dispatchMouseMove(ev);
+            ev.lx = e.x - cap->bounds().x;
+            ev.ly = e.y - cap->bounds().y;
+            cap->dispatchMouseMove(ev);
             return true;
         }
         return false;
@@ -705,7 +708,6 @@ private:
     Rect m_customBodyRect{};
 
     float m_cachedCellW = 0;
-    Widget* m_v2Dragging = nullptr;
 
     RemoveCallback                          m_onRemove;
     ParamChangeCallback                     m_onParamChange;
@@ -789,7 +791,6 @@ private:
     void clearKnobs() {
         m_knobs.clear();
         m_vizKnobs.clear();
-        m_v2Dragging = nullptr;
     }
 
     void buildKnobs(const std::vector<ParamInfo>& params,

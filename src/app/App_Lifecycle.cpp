@@ -558,17 +558,11 @@ bool App::init() {
             m_project.track(t).recordQuantize = rq;
     }
 
-    // Apply persisted UI font scale to the fw2 theme before any widget
-    // measures itself — multiplying the baked-in font sizes makes every
-    // v2 widget (menu bar, dropdowns, dialogs …) pick up the scale
-    // through theme().metrics.
+    // Apply persisted UI theme + font scale to the fw2 theme before
+    // any widget measures itself.
     {
-        ui::fw2::Theme t;
-        const float s = std::max(0.5f, std::min(3.0f, m_settings.fontScale));
-        t.metrics.fontSize      *= s;
-        t.metrics.fontSizeSmall *= s;
-        t.metrics.fontSizeLarge *= s;
-        ui::fw2::setTheme(std::move(t));
+        ui::fw2::setTheme(ui::fw2::makeBuiltinTheme(
+            m_settings.themeName, m_settings.fontScale));
     }
 
     audio::AudioEngineConfig audioConfig;

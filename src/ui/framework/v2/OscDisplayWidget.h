@@ -47,16 +47,16 @@ public:
         if (!ctx.renderer) return;
         auto& r = *ctx.renderer;
 
-        r.drawRect(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                   Color{20, 20, 26, 255});
-        r.drawRectOutline(m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                          Color{50, 50, 60, 255});
+        const auto& pal = theme().palette;
+        r.drawRoundedRectWithBorder(
+            m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
+            5.0f, pal.controlBg, pal.borderSubtle, 1.0f);
 
         auto* tm = ctx.textMetrics;
         const float lblFs = theme().metrics.fontSizeSmall;
         if (tm && !m_label.empty())
-            tm->drawText(r, m_label, m_bounds.x + 3, m_bounds.y + 1,
-                          lblFs, ::yawn::ui::Theme::textDim);
+            tm->drawText(r, m_label, m_bounds.x + 5, m_bounds.y + 1,
+                          lblFs, pal.textSecondary);
 
         const float wx = m_bounds.x + 4;
         const float wy = m_bounds.y + lblFs + 2.0f;
@@ -65,7 +65,7 @@ public:
         if (ww < 10 || wh < 6) return;
 
         const float midY = wy + wh / 2;
-        r.drawRect(wx, midY, ww, 1, Color{35, 35, 45, 255});
+        r.drawRect(wx, midY, ww, 1, pal.borderSubtle);
 
         const Color col = m_level > 0.01f
             ? m_color
@@ -88,7 +88,7 @@ public:
             const float curX = wx + static_cast<float>(i);
             const float curY = midY - val * amp;
             if (i > 0)
-                r.drawLine(prevX, prevY, curX, curY, col, 1.5f);
+                r.drawLineAA(prevX, prevY, curX, curY, col, 1.8f);
             prevX = curX;
             prevY = curY;
         }

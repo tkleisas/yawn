@@ -42,7 +42,10 @@ public:
     int parameterCount() const override { return kNumParams; }
 
     const InstrumentParameterInfo& parameterInfo(int index) const override {
-        static constexpr const char* kAlgoLabels[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+        static constexpr const char* kAlgoLabels[] = {
+            "1:Serial", "2:DualMod", "3:2xStack", "4:3->1",
+            "5:Add 4",  "6:1->234",  "7:2Stk+2",  "8:Y-Brnch"
+        };
         static const InstrumentParameterInfo p[kNumParams] = {
             {"Algorithm",  0, 7, 0,"",false, false, WidgetHint::StepSelector, kAlgoLabels, 8},
             {"Feedback",   0, 1, 0.2f,"",false},

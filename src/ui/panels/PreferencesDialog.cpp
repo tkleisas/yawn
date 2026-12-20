@@ -148,6 +148,17 @@ void FwPreferencesDialog::configureStaticDropdowns() {
         if (idx >= 0 && idx < 2) m_state.metronomeVisualStyle = idx;
     });
 
+    // Theme preset
+    m_themeDD.setItems(builtinThemeNames());
+    m_themeDD.setOnChange([this](int idx, const std::string& label) {
+        (void)idx;
+        if (!label.empty()) {
+            m_state.themeName = label;
+            // Live-preview the selected theme immediately.
+            setTheme(makeBuiltinTheme(m_state.themeName, m_state.fontScale));
+        }
+    });
+
     // Font scale
     m_fontScaleDD.setItems(fontScaleLabels());
     m_fontScaleDD.setOnChange([this](int idx, const std::string&) {
@@ -345,6 +356,14 @@ void FwPreferencesDialog::syncDropdownsToState() {
                                    ValueChangeSource::Programmatic);
 
     // Font scale
+    {
+        const auto names = builtinThemeNames();
+        int themeIdx = 0;
+        for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+            if (names[i] == m_state.themeName) { themeIdx = i; break; }
+        }
+        m_themeDD.setSelectedIndex(themeIdx, ValueChangeSource::Programmatic);
+    }
     m_fontScaleDD.setSelectedIndex(fontScaleIndex(m_state.fontScale),
                                     ValueChangeSource::Programmatic);
 }
@@ -432,26 +451,33 @@ void FwPreferencesDialog::paintBody(UIContext& ctx) {
     const float dx = m_body.x, dy = m_body.y;
     const float dw = m_body.w, dh = m_body.h;
 
-    // Body + border.
-    r.drawRect(dx, dy, dw, dh, Color{45, 45, 52, 255});
-    r.drawRectOutline(dx, dy, dw, dh, Color{75, 75, 85, 255});
+    // Body + border (theme-driven AA rounded card).
+    const ThemePalette& p = theme().palette;
+    const ThemeMetrics& m = theme().metrics;
+    r.drawRoundedRectAA(dx + 3.0f, dy + 5.0f, dw, dh, m.cornerRadius + 2.0f, p.dropShadow);
+    r.drawRoundedRectWithBorder(dx, dy, dw, dh, m.cornerRadius + 2.0f,
+                                p.panelBg, p.border, m.borderWidth);
 
     // Title bar.
-    const ThemeMetrics& m = theme().metrics;
     const float titleSize = m.fontSizeLarge;
-    r.drawRect(dx, dy, dw, kTitleBarHeight, Color{55, 55, 62, 255});
-    tm.drawText(r, "Preferences", dx + 12,
-                dy + (kTitleBarHeight - tm.lineHeight(titleSize)) * 0.5f,
-                titleSize, ::yawn::ui::Theme::textPrimary);
+    const float titleLh   = tm.lineHeight(titleSize);
+    r.drawRoundedRectAA(dx + 1.0f, dy + 1.0f, dw - 2.0f, kTitleBarHeight - 1.0f,
+                        m.cornerRadius, p.surface);
+    r.drawRect(dx + 1.0f, dy + kTitleBarHeight - 1.0f, dw - 2.0f, 1.0f, p.borderSubtle);
+    tm.drawText(r, "Preferences", dx + 14.0f,
+                dy + (kTitleBarHeight - titleLh) * 0.5f - titleLh * 0.14f,
+                titleSize, p.textPrimary);
 
     // Close button.
     const Rect cb = closeButtonRect(m_body);
-    r.drawRect(cb.x, cb.y, cb.w, cb.h, Color{160, 50, 50, 255});
+    r.drawRoundedRectWithBorder(cb.x, cb.y, cb.w, cb.h, 4.0f,
+                                p.controlBg, p.borderSubtle, 1.0f);
     const float xSize = m.fontSizeSmall;
+    const float xLh   = tm.lineHeight(xSize);
     tm.drawText(r, "X",
                 cb.x + (cb.w - tm.textWidth("X", xSize)) * 0.5f,
-                cb.y + (cb.h - tm.lineHeight(xSize)) * 0.5f,
-                xSize, ::yawn::ui::Theme::textPrimary);
+                cb.y + (cb.h - xLh) * 0.5f - xLh * 0.14f,
+                xSize, p.error);
 
     // Tab strip — lay out + render the TabView. Its bounds live right
     // below the title bar and above the content area; TabView paints
@@ -645,7 +671,10 @@ void FwPreferencesDialog::layoutAndRenderDefaultsTab(UIContext& ctx, Rect conten
     placeAndRender(m_recordQDD, ctx, Rect{dropX, y + (rowH - ctrlH) * 0.5f, dropW, ctrlH});
     y += rowH + kRowGap;
 
-    // Formerly its own one-control "Theme" tab.
+    drawLabeledRow(ctx, "UI Theme", Rect{content.x, y, dropX - content.x, rowH}, textScale);
+    placeAndRender(m_themeDD, ctx, Rect{dropX, y + (rowH - ctrlH) * 0.5f, dropW, ctrlH});
+    y += rowH + kRowGap;
+
     drawLabeledRow(ctx, "UI Font Size", Rect{content.x, y, dropX - content.x, rowH}, textScale);
     placeAndRender(m_fontScaleDD, ctx, Rect{dropX, y + (rowH - ctrlH) * 0.5f, dropW, ctrlH});
     y += rowH + kRowGap * 2.0f;
@@ -759,6 +788,7 @@ std::vector<Widget*> FwPreferencesDialog::visibleWidgets() {
         case 2:
             out.push_back(&m_launchQDD);
             out.push_back(&m_recordQDD);
+            out.push_back(&m_themeDD);
             out.push_back(&m_fontScaleDD);
             break;
         case 3:

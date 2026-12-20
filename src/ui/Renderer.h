@@ -23,6 +23,7 @@ public:
 
     // Solid-color primitives
     void drawRect(float x, float y, float w, float h, Color color);
+    void drawGradientRect(float x, float y, float w, float h, Color topColor, Color bottomColor);
     void drawRectOutline(float x, float y, float w, float h, Color color, float thickness = 1.0f);
     void drawTriangle(float x0, float y0, float x1, float y1, float x2, float y2, Color color);
     void drawFilledCircle(float cx, float cy, float radius, Color color, int segments = 24);
@@ -34,6 +35,18 @@ public:
                  float sweepAngle, Color color, int segments = 32);
     void drawRoundedRect(float x, float y, float w, float h, float radius, Color color, int cornerSegs = 6);
     void drawLine(float x1, float y1, float x2, float y2, Color color, float thickness = 1.0f);
+
+    // GPU-antialiased SDF primitives (crisp 1px AA at any DPI)
+    void drawRoundedRectAA(float x, float y, float w, float h, float radius, Color fillColor);
+    void drawRoundedRectOutlineAA(float x, float y, float w, float h, float radius,
+                                  Color borderColor, float thickness = 1.0f);
+    void drawRoundedRectWithBorder(float x, float y, float w, float h, float radius,
+                                   Color fillColor, Color borderColor, float borderThickness = 1.0f);
+    void drawCircleAA(float cx, float cy, float radius, Color fillColor);
+    void drawCircleOutlineAA(float cx, float cy, float radius, Color color, float thickness = 1.0f);
+    void drawArcAA(float cx, float cy, float radius, float startAngle, float sweepAngle,
+                   float thickness, Color color);
+    void drawLineAA(float x1, float y1, float x2, float y2, Color color, float thickness = 1.0f);
 
     // Textured quad(for font glyphs) — binds the given texture
     void drawTexturedQuad(float x, float y, float w, float h,
@@ -59,7 +72,19 @@ private:
         uint8_t r, g, b, a;
     };
 
+    struct SdfVertex {
+        float x, y;
+        float lx, ly;
+        float p0, p1, p2, p3;
+        float mode;
+        uint8_t r, g, b, a;
+        uint8_t br, bg, bb, ba;
+    };
+
     void flush();
+    void flushSdf();
+    void ensureBasicBatch();
+    void ensureSdfBatch();
     void addQuad(float x0, float y0, float x1, float y1,
                  float u0, float v0, float u1, float v1,
                  Color color);
@@ -67,6 +92,8 @@ private:
 
     static constexpr int kMaxVertices = 65536;
     static constexpr int kMaxIndices = kMaxVertices * 6 / 4;
+    static constexpr int kMaxSdfVertices = 16384;
+    static constexpr int kMaxSdfIndices = kMaxSdfVertices * 6 / 4;
 
     GLuint m_vao = 0;
     GLuint m_vbo = 0;
@@ -74,11 +101,21 @@ private:
     GLuint m_shaderProgram = 0;
     GLuint m_whiteTexture = 0;
 
+    GLuint m_sdfVao = 0;
+    GLuint m_sdfVbo = 0;
+    GLuint m_sdfEbo = 0;
+    GLuint m_sdfProgram = 0;
+    GLint  m_locSdfProjection = -1;
+
     GLint m_locProjection = -1;
     GLint m_locTexture = -1;
 
+    float m_proj[16] = {0};
+
     std::vector<Vertex> m_vertices;
     std::vector<uint32_t> m_indices;
+    std::vector<SdfVertex> m_sdfVertices;
+    std::vector<uint32_t> m_sdfIndices;
     GLuint m_currentTexture = 0;
 
     int m_windowWidth = 0;

@@ -164,6 +164,9 @@ void Widget::setRelayoutBoundary(bool b) { m_explicitBoundary.set(b); }
 
 void Widget::setVisible(bool v) {
     if (m_visible != v) {
+        if (!v && (m_gesture.pressed || hasMouseCapture())) {
+            cancelGesture();
+        }
         m_visible = v;
         invalidate();
     }
@@ -171,6 +174,9 @@ void Widget::setVisible(bool v) {
 
 void Widget::setEnabled(bool v) {
     if (m_enabled != v) {
+        if (!v && (m_gesture.pressed || hasMouseCapture())) {
+            cancelGesture();
+        }
         m_enabled = v;
         // Enabled state affects paint only; not layout.
         // No measure invalidation needed.
@@ -243,6 +249,50 @@ void Widget::releaseMouse()      { if (g_captured == this) g_captured = nullptr;
 bool Widget::hasMouseCapture() const { return g_captured == this; }
 Widget* Widget::capturedWidget()     { return g_captured; }
 
+void Widget::cancelGesture() {
+    if (m_gesture.pressed && m_gesture.dragging) {
+        DragEvent de;
+        de.startLocal    = m_gesture.pressLocal;
+        de.startScreen   = m_gesture.pressScreen;
+        de.currentLocal  = toLocal(m_gesture.lastMoveScreen.x, m_gesture.lastMoveScreen.y);
+        de.currentScreen = m_gesture.lastMoveScreen;
+        const float dpi  = UIContext::global().dpiScale();
+        de.cumDx         = (m_gesture.lastMoveScreen.x - m_gesture.pressScreen.x) / dpi;
+        de.cumDy         = (m_gesture.lastMoveScreen.y - m_gesture.pressScreen.y) / dpi;
+        de.button        = m_gesture.pressButton;
+        de.modifiers     = m_gesture.pressMods;
+        m_gesture.pressed  = false;
+        m_gesture.dragging = false;
+        if (hasMouseCapture()) releaseMouse();
+        onDragEnd(de);
+        return;
+    }
+    m_gesture.pressed  = false;
+    m_gesture.dragging = false;
+    if (hasMouseCapture()) releaseMouse();
+}
+
+void Widget::releaseCapturedWidget() {
+    Widget* cap = g_captured;
+    if (!cap) return;
+    if (cap->m_gesture.pressed) {
+        cap->cancelGesture();
+    } else {
+        // Widget captured directly via captureMouse() without using the
+        // base gesture SM (e.g. SplineEQDisplayPanel, SplitView): give
+        // it a synthetic mouse-up at its last position so its local
+        // drag state clears, then ensure capture is released.
+        MouseEvent me{};
+        me.x = cap->m_gesture.lastMoveScreen.x;
+        me.y = cap->m_gesture.lastMoveScreen.y;
+        me.lx = me.x - cap->m_bounds.x;
+        me.ly = me.y - cap->m_bounds.y;
+        me.button = MouseButton::Left;
+        cap->dispatchMouseUp(me);
+        if (g_captured == cap) g_captured = nullptr;
+    }
+}
+
 // ─── Rendering ───────────────────────────────────────────────────────
 
 void Widget::render(UIContext& ctx) {
@@ -309,7 +359,7 @@ DragEvent makeDragEventStart(const Widget::GestureState& gs,
     de.cumDx = de.dx;
     de.cumDy = de.dy;
     de.button = gs.pressButton;
-    de.modifiers = gs.pressMods;
+    de.modifiers = e.modifiers;
     de.timestampMs = e.timestampMs;
     return de;
 }
@@ -326,7 +376,7 @@ DragEvent makeDragEventContinue(const Widget::GestureState& gs,
     de.cumDx = (e.x - gs.pressScreen.x) / ctx.dpiScale();
     de.cumDy = (e.y - gs.pressScreen.y) / ctx.dpiScale();
     de.button = gs.pressButton;
-    de.modifiers = gs.pressMods;
+    de.modifiers = e.modifiers;
     de.timestampMs = e.timestampMs;
     return de;
 }

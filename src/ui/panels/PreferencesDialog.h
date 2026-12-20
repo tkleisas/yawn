@@ -54,6 +54,7 @@ public:
         int   metronomeVisualStyle  = 0;
 
         // Theme
+        std::string themeName       = "Bokontep Slate";
         float fontScale             = 1.0f;
 
         // Audio — Plugin Delay Compensation. When on, the mixer
@@ -175,6 +176,7 @@ private:
     FwDropDown m_countInDD;
     FwDropDown m_metroVolumeDD;
     FwDropDown m_vizStyleDD;
+    FwDropDown m_themeDD;
     FwDropDown m_fontScaleDD;
 
     // MIDI port checkboxes — regenerated per-open since the port list
