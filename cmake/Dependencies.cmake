@@ -75,10 +75,11 @@ if(WIN32)
 endif()
 FetchContent_MakeAvailable(portaudio)
 
-# Steinberg's newer ASIO SDK releases use `#include "host/pc/asiolist.h"`,
+# Steinberg's ASIO SDK 2.3.5+ uses `#include "host/pc/asiolist.h"`,
 # `"host/asiodrivers.h"`, and `"common/iasiodrv.h"` relative to the ASIOSDK
-# root, whereas PortAudio's CMake only adds the subdirectories. Expose the
-# ASIOSDK root include directory on PortAudio targets so MSVC finds them.
+# root, and switched ASIO callback/API integer types from `long` to
+# `ASIOInt32` (PortAudio PR #1210). Patch both so Windows builds succeed
+# with both ASIO SDK 2.3.3 and 2.3.5+.
 if(WIN32 AND PA_USE_ASIO)
     set(_pa_asio_root "${portaudio_BINARY_DIR}/ASIOSDK")
     if(DEFINED ASIOSDK_ROOT_DIR AND EXISTS "${ASIOSDK_ROOT_DIR}")
@@ -90,6 +91,61 @@ if(WIN32 AND PA_USE_ASIO)
                 target_include_directories(${_pa_target} PRIVATE "${_pa_asio_root}")
             endif()
         endforeach()
+
+        set(_pa_asio_has_int32 FALSE)
+        foreach(_asio_hdr "${_pa_asio_root}/common/asio.h" "${_pa_asio_root}/common/asiosys.h")
+            if(EXISTS "${_asio_hdr}")
+                file(READ "${_asio_hdr}" _asio_hdr_txt)
+                if(_asio_hdr_txt MATCHES "ASIOInt32")
+                    set(_pa_asio_has_int32 TRUE)
+                endif()
+            endif()
+        endforeach()
+
+        set(_pa_asio_cpp "${portaudio_SOURCE_DIR}/src/hostapi/asio/pa_asio.cpp")
+        if(_pa_asio_has_int32 AND EXISTS "${_pa_asio_cpp}")
+            file(READ "${_pa_asio_cpp}" _pa_asio_txt)
+            if(NOT _pa_asio_txt MATCHES "ASIOInt32")
+                string(REPLACE
+                    "static void bufferSwitch(long index, ASIOBool processNow);"
+                    "static void bufferSwitch(ASIOInt32 index, ASIOBool processNow);"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "static ASIOTime *bufferSwitchTimeInfo(ASIOTime *timeInfo, long index, ASIOBool processNow);"
+                    "static ASIOTime *bufferSwitchTimeInfo(ASIOTime *timeInfo, ASIOInt32 index, ASIOBool processNow);"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "static long asioMessages(long selector, long value, void* message, double* opt);"
+                    "static ASIOInt32 asioMessages(ASIOInt32 selector, ASIOInt32 value, void* message, double* opt);"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "ASIODriverInfo asioDriverInfo;\n    long inputChannelCount, outputChannelCount;\n    long bufferMinSize, bufferMaxSize, bufferPreferredSize, bufferGranularity;"
+                    "ASIODriverInfo asioDriverInfo;\n    ASIOInt32 inputChannelCount, outputChannelCount;\n    ASIOInt32 bufferMinSize, bufferMaxSize, bufferPreferredSize, bufferGranularity;"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "long asioInputLatencyFrames, asioOutputLatencyFrames;"
+                    "ASIOInt32 asioInputLatencyFrames, asioOutputLatencyFrames;"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "long numSources=32;"
+                    "ASIOInt32 numSources=32;"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "static void bufferSwitch(long index, ASIOBool directProcess)"
+                    "static void bufferSwitch(ASIOInt32 index, ASIOBool directProcess)"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "static ASIOTime *bufferSwitchTimeInfo( ASIOTime *timeInfo, long index, ASIOBool directProcess )"
+                    "static ASIOTime *bufferSwitchTimeInfo( ASIOTime *timeInfo, ASIOInt32 index, ASIOBool directProcess )"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                string(REPLACE
+                    "static long asioMessages(long selector, long value, void* message, double* opt)"
+                    "static ASIOInt32 asioMessages(ASIOInt32 selector, ASIOInt32 value, void* message, double* opt)"
+                    _pa_asio_txt "${_pa_asio_txt}")
+                file(WRITE "${_pa_asio_cpp}" "${_pa_asio_txt}")
+                message(STATUS "Patched PortAudio pa_asio.cpp for ASIO SDK 2.3.5+ (ASIOInt32)")
+            endif()
+        endif()
     endif()
 endif()
 
