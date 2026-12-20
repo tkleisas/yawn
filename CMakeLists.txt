@@ -546,12 +546,6 @@ if(YAWN_VST3)
     target_compile_definitions(yawn_core PUBLIC YAWN_HAS_VST3=1)
 endif()
 
-# Temporary NOP-72 host probe.
-if(YAWN_VST3)
-    add_executable(nop_probe2 tools/nop_probe2.cpp)
-    target_link_libraries(nop_probe2 PRIVATE yawn_core)
-endif()
-
 # NAM (Neural Amp Modeler) link — only when YAWN_HAS_NAM resolved.
 # NeuralAmp.cpp is the only TU that includes <NAM/...> headers.
 # Compile JUST that file as C++20 (NAM requires C++20; the rest of
