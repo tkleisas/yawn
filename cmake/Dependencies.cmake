@@ -75,6 +75,24 @@ if(WIN32)
 endif()
 FetchContent_MakeAvailable(portaudio)
 
+# Steinberg's newer ASIO SDK releases use `#include "host/pc/asiolist.h"`,
+# `"host/asiodrivers.h"`, and `"common/iasiodrv.h"` relative to the ASIOSDK
+# root, whereas PortAudio's CMake only adds the subdirectories. Expose the
+# ASIOSDK root include directory on PortAudio targets so MSVC finds them.
+if(WIN32 AND PA_USE_ASIO)
+    set(_pa_asio_root "${portaudio_BINARY_DIR}/ASIOSDK")
+    if(DEFINED ASIOSDK_ROOT_DIR AND EXISTS "${ASIOSDK_ROOT_DIR}")
+        set(_pa_asio_root "${ASIOSDK_ROOT_DIR}")
+    endif()
+    if(EXISTS "${_pa_asio_root}")
+        foreach(_pa_target portaudio portaudio_static)
+            if(TARGET ${_pa_target})
+                target_include_directories(${_pa_target} PRIVATE "${_pa_asio_root}")
+            endif()
+        endforeach()
+    endif()
+endif()
+
 # PortAudio target name varies; create an alias. With the static build
 # above, portaudio_static exists on every platform.
 if(TARGET portaudio_static)
