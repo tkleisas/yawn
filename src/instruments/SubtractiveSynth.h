@@ -3,6 +3,7 @@
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
 #include "instruments/Oscillator.h"
+#include "instruments/ModMatrix.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +32,9 @@ public:
         kFiltAttack, kFiltDecay, kFiltSustain, kFiltRelease,
         kLFORate, kLFODepth,
         kVolume,
+        kModLfoShape, kModLfoRate,
+        kMod1Src, kMod1Dst, kMod1Amt,
+        kMod2Src, kMod2Dst, kMod2Amt,
         kNumParams
     };
 
@@ -87,6 +91,14 @@ public:
             {"LFO Rate",      0.1f,20,2,"Hz",false},
             {"LFO Depth",     0,1,0,"",false},
             {"Volume",        0,1,0.7f,"",false, false, WidgetHint::DentedKnob},
+            {"Mod LFO Shape", 0,4,0,"",false, false, WidgetHint::StepSelector, kModLfoShapeLabels, 5},
+            {"Mod LFO Rate",  0.1f,20.0f,2.0f,"Hz",false},
+            {"Mod1 Src",      0,5,1,"",false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod1 Dst",      0,5,1,"",false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod1 Amt",     -1,1,0,"",false, false, WidgetHint::DentedKnob},
+            {"Mod2 Src",      0,5,2,"",false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod2 Dst",      0,5,1,"",false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod2 Amt",     -1,1,0,"",false, false, WidgetHint::DentedKnob},
         };
         return p[std::clamp(index, 0, kNumParams - 1)];
     }
@@ -116,6 +128,14 @@ public:
             case kLFORate:        return m_lfoRate;
             case kLFODepth:       return m_lfoDepth;
             case kVolume:         return m_volume;
+            case kModLfoShape:    return static_cast<float>(m_modLfoShape);
+            case kModLfoRate:     return m_modLfoRate;
+            case kMod1Src:        return static_cast<float>(m_modSlots[0].source);
+            case kMod1Dst:        return static_cast<float>(m_modSlots[0].target);
+            case kMod1Amt:        return m_modSlots[0].amount;
+            case kMod2Src:        return static_cast<float>(m_modSlots[1].source);
+            case kMod2Dst:        return static_cast<float>(m_modSlots[1].target);
+            case kMod2Amt:        return m_modSlots[1].amount;
             default:              return 0.0f;
         }
     }
@@ -145,6 +165,14 @@ public:
             case kLFORate:        m_lfoRate = std::clamp(value, 0.1f, 20.0f); break;
             case kLFODepth:       m_lfoDepth = std::clamp(value, 0.0f, 1.0f); break;
             case kVolume:         m_volume = std::clamp(value, 0.0f, 1.0f); break;
+            case kModLfoShape:    m_modLfoShape = std::clamp(static_cast<int>(std::round(value)), 0, 4); break;
+            case kModLfoRate:     m_modLfoRate = std::clamp(value, 0.1f, 20.0f); break;
+            case kMod1Src:        m_modSlots[0].source = static_cast<ModSource>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); break;
+            case kMod1Dst:        m_modSlots[0].target = static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); break;
+            case kMod1Amt:        m_modSlots[0].amount = std::clamp(value, -1.0f, 1.0f); break;
+            case kMod2Src:        m_modSlots[1].source = static_cast<ModSource>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); break;
+            case kMod2Dst:        m_modSlots[1].target = static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); break;
+            case kMod2Amt:        m_modSlots[1].amount = std::clamp(value, -1.0f, 1.0f); break;
         }
     }
 
@@ -184,6 +212,12 @@ private:
     float m_filtA = 0.01f, m_filtD = 0.3f, m_filtS = 0.3f, m_filtR = 0.3f;
     float m_lfoRate = 2.0f, m_lfoDepth = 0.0f;
     float m_volume = 0.7f;
+
+    float m_modWheel = 0.0f;
+    ModLfo m_modLfo;
+    int m_modLfoShape = 0;
+    float m_modLfoRate = 2.0f;
+    std::array<ModSlot, 2> m_modSlots{};
 };
 
 } // namespace instruments

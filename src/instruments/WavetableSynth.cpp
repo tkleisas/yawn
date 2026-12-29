@@ -38,6 +38,8 @@ void WavetableSynth::reset() {
         v.filtEnv.reset();
     }
     m_lfoPhase = 0.0;
+    m_modLfo.reset();
+    m_modWheel = 0.0f;
     m_voiceCounter = 0;
 }
 
@@ -428,6 +430,9 @@ void WavetableSynth::process(float* buffer, int numFrames, int numChannels,
             noteOn(msg.note, msg.velocity, msg.channel);
         else if (msg.isNoteOff())
             noteOff(msg.note, msg.channel);
+        else if (msg.isCC() && msg.ccNumber == 1) {
+            m_modWheel = static_cast<float>(midi::Convert::cc32to7(msg.value)) / 127.0f;
+        }
         else if (msg.isCC() && msg.ccNumber == 123) {
             for (auto& v : m_voices)
                 if (v.active) { v.ampEnv.gate(false); v.filtEnv.gate(false); }
@@ -444,13 +449,29 @@ void WavetableSynth::process(float* buffer, int numFrames, int numChannels,
 
     int tableIdx = std::clamp(static_cast<int>(m_params[kTable]), 0, kTableSlots - 1);
     float position = m_params[kPosition];
-    float cutoff = cutoffNormToHz(m_params[kFilterCutoff]);
+    float baseCutoffNorm = m_params[kFilterCutoff];
     float reso = m_params[kFilterResonance];
     float filtEnvAmt = m_params[kFilterEnvAmount];
     float subLevel = m_params[kSubLevel];
     float detuneST = m_params[kUnisonDetune];
     float volume = m_params[kVolume];
     float lfoAmount = m_params[kLFOAmount];
+
+    const int modLfoShape = std::clamp(static_cast<int>(std::round(m_params[kModLfoShape])), 0, 4);
+    const float modLfoRate = std::clamp(m_params[kModLfoRate], 0.1f, 20.0f);
+    const float modLfoVal = (numFrames > 0)
+        ? m_modLfo.process(m_sampleRate / static_cast<double>(numFrames),
+                           modLfoRate,
+                           static_cast<ModLfoShape>(modLfoShape))
+        : 0.0f;
+    const std::array<ModSlot, 2> modSlots = {{
+        { static_cast<ModSource>(std::clamp(static_cast<int>(std::round(m_params[kMod1Src])), 0, 5)),
+          static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(m_params[kMod1Dst])), 0, 5)),
+          std::clamp(m_params[kMod1Amt], -1.0f, 1.0f) },
+        { static_cast<ModSource>(std::clamp(static_cast<int>(std::round(m_params[kMod2Src])), 0, 5)),
+          static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(m_params[kMod2Dst])), 0, 5)),
+          std::clamp(m_params[kMod2Amt], -1.0f, 1.0f) }
+    }};
 
     double lfoInc = m_params[kLFORate] / m_sampleRate;
     int numFramesInTable = m_tableFrameCounts[tableIdx];
@@ -459,8 +480,23 @@ void WavetableSynth::process(float* buffer, int numFrames, int numChannels,
         auto& v = m_voices[vi];
         if (!v.active) continue;
 
+        ModInputs modIn;
+        modIn.lfo      = modLfoVal;
+        modIn.velocity = v.velocity;
+        modIn.keytrack = (static_cast<float>(v.note) - 60.0f) / 60.0f;
+        modIn.modWheel = m_modWheel;
+        modIn.env      = v.ampEnv.level();
+        const ModOutputs mod = evalModMatrix(modSlots, modIn);
+
+        const float cutoff     = cutoffNormToHz(std::clamp(baseCutoffNorm + mod.cutoff, 0.0f, 1.0f));
+        const float effReso    = std::clamp(reso + mod.resonance, 0.0f, 1.0f);
+        const float effAmpGain = std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+        const float pan        = std::clamp(mod.pan, -1.0f, 1.0f);
+        const float panL       = std::sqrt(0.5f * (1.0f - pan));
+        const float panR       = std::sqrt(0.5f * (1.0f + pan));
+
         float baseFreq = noteToFreq(v.note) *
-            std::pow(2.0f, (m_pitchBend * 2.0f + v.perNoteBendSemitones) /
+            std::pow(2.0f, (m_pitchBend * 2.0f + v.perNoteBendSemitones + mod.pitchSemi) /
                                 12.0f);
         double phaseInc = baseFreq / m_sampleRate;
 
@@ -495,7 +531,7 @@ void WavetableSynth::process(float* buffer, int numFrames, int numChannels,
 
             float w = static_cast<float>(M_PI * modCutoff / m_sampleRate);
             float f = 2.0f * std::sin(std::min(w, 1.5f));
-            float q = 1.0f - reso * 0.98f;
+            float q = 1.0f - effReso * 0.98f;
 
             for (int os = 0; os < 2; ++os) {
                 float high = mix - v.filterLow - q * v.filterBand;
@@ -509,11 +545,14 @@ void WavetableSynth::process(float* buffer, int numFrames, int numChannels,
 
             // Amp envelope
             float ampEnvVal = v.ampEnv.process();
-            float sample = filtered * ampEnvVal * v.velocity * volume;
+            float sample = filtered * ampEnvVal * v.velocity * volume * effAmpGain;
 
-            buffer[i * numChannels + 0] += sample;
-            if (numChannels > 1)
-                buffer[i * numChannels + 1] += sample;
+            if (numChannels > 1) {
+                buffer[i * numChannels + 0] += sample * panL * 1.41421356f;
+                buffer[i * numChannels + 1] += sample * panR * 1.41421356f;
+            } else {
+                buffer[i * numChannels + 0] += sample;
+            }
 
             // Advance phases
             v.phase += phaseInc;

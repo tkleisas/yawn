@@ -25,6 +25,8 @@ void SubtractiveSynth::reset() {
         v.filterLow = v.filterBand = 0.0f;
     }
     m_lfoPhase = 0.0;
+    m_modLfo.reset();
+    m_modWheel = 0.0f;
     m_voiceCounter = 0;
 }
 
@@ -37,6 +39,9 @@ void SubtractiveSynth::process(float* buffer, int numFrames, int numChannels,
             noteOn(msg.note, msg.velocity, msg.channel);
         else if (msg.isNoteOff())
             noteOff(msg.note, msg.channel);
+        else if (msg.isCC() && msg.ccNumber == 1) {
+            m_modWheel = static_cast<float>(midi::Convert::cc32to7(msg.value)) / 127.0f;
+        }
         else if (msg.isCC() && msg.ccNumber == 123) {
             // All Notes Off: release all voices
             for (auto& v : m_voices)
@@ -52,14 +57,37 @@ void SubtractiveSynth::process(float* buffer, int numFrames, int numChannels,
         }
     }
 
+    // Advance modulation matrix LFO once per block (control rate)
+    const float modLfoVal = (numFrames > 0)
+        ? m_modLfo.process(m_sampleRate / static_cast<double>(numFrames),
+                           m_modLfoRate,
+                           static_cast<ModLfoShape>(m_modLfoShape))
+        : 0.0f;
+
     // Render voices
     for (int v = 0; v < kMaxVoices; ++v) {
         auto& voice = m_voices[v];
         if (!voice.active) continue;
 
+        ModInputs modIn;
+        modIn.lfo      = modLfoVal;
+        modIn.velocity = voice.velocity;
+        modIn.keytrack = (static_cast<float>(voice.note) - 60.0f) / 60.0f;
+        modIn.modWheel = m_modWheel;
+        modIn.env      = voice.ampEnv.level();
+        const ModOutputs mod = evalModMatrix(m_modSlots, modIn);
+
         float baseFreq = noteToFreq(voice.note) *
             std::pow(2.0f, (m_pitchBend * 2.0f +
-                            voice.perNoteBendSemitones) / 12.0f);
+                            voice.perNoteBendSemitones +
+                            mod.pitchSemi) / 12.0f);
+
+        const float effCutoffNorm = std::clamp(m_filterCutoff + mod.cutoff, 0.0f, 1.0f);
+        const float effReso       = std::clamp(m_filterResonance + mod.resonance, 0.0f, 1.0f);
+        const float effAmpGain    = std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+        const float pan           = std::clamp(mod.pan, -1.0f, 1.0f);
+        const float panL          = std::sqrt(0.5f * (1.0f - pan));
+        const float panR          = std::sqrt(0.5f * (1.0f + pan));
 
         voice.osc1.setWaveform((Oscillator::Waveform)(int)m_osc1Wave);
         voice.osc1.setFrequency(baseFreq);
@@ -80,7 +108,7 @@ void SubtractiveSynth::process(float* buffer, int numFrames, int numChannels,
             // octave-style modulation on top.
             float filtEnvVal = voice.filtEnv.process();
             float lfo = (float)std::sin(2.0 * M_PI * m_lfoPhase);
-            float cutoffHz = cutoffNormToHz(m_filterCutoff);
+            float cutoffHz = cutoffNormToHz(effCutoffNorm);
             float modCutoff = cutoffHz *
                 std::pow(2.0f, m_filterEnvAmount * filtEnvVal * 4.0f +
                                lfo * m_lfoDepth);
@@ -89,7 +117,7 @@ void SubtractiveSynth::process(float* buffer, int numFrames, int numChannels,
             // SVF coefficient: use sin() for stability at high cutoffs
             float w = (float)(M_PI * modCutoff / m_sampleRate);
             float f = 2.0f * std::sin(std::min(w, 1.5f));
-            float q = 1.0f - m_filterResonance * 0.98f;
+            float q = 1.0f - effReso * 0.98f;
 
             // Run SVF with 2x oversampling for stability
             for (int os = 0; os < 2; ++os) {
@@ -109,11 +137,14 @@ void SubtractiveSynth::process(float* buffer, int numFrames, int numChannels,
             }
 
             float ampEnvVal = voice.ampEnv.process();
-            float sample = filtered * ampEnvVal * voice.velocity * m_volume;
+            float sample = filtered * ampEnvVal * voice.velocity * m_volume * effAmpGain;
 
-            buffer[i * numChannels + 0] += sample;
-            if (numChannels > 1)
-                buffer[i * numChannels + 1] += sample;
+            if (numChannels > 1) {
+                buffer[i * numChannels + 0] += sample * panL * 1.41421356f;
+                buffer[i * numChannels + 1] += sample * panR * 1.41421356f;
+            } else {
+                buffer[i * numChannels + 0] += sample;
+            }
         }
 
         // Advance LFO (shared across voices, advanced once per voice render)

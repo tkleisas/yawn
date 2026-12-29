@@ -18,6 +18,7 @@
 
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
+#include "instruments/ModMatrix.h"
 #include "effects/Biquad.h"
 #include <algorithm>
 #include <cmath>
@@ -45,6 +46,10 @@ public:
         kStretch,      // 0–1: inharmonicity (allpass stretch)
         kAttack,       // 0.001–0.1s: excitation attack time
         kVolume,       // 0–1: output volume
+        kLfoShape,     // 0..4 (Sin/Tri/Saw/Sqr/S&H)
+        kLfoRate,      // 0.1..20 Hz
+        kMod1Src, kMod1Dst, kMod1Amt,
+        kMod2Src, kMod2Dst, kMod2Amt,
         kParamCount
     };
 
@@ -71,6 +76,14 @@ public:
             {"Stretch",    0.0f,  1.0f,  0.0f,   "",  false},
             {"Attack",     0.001f, 0.1f, 0.005f, "s", false},
             {"Volume",     0.0f,  1.0f,  0.7f,   "",  false, false, WidgetHint::DentedKnob},
+            {"LFO Shape",  0.0f,  4.0f,  0.0f,   "",  false, false, WidgetHint::StepSelector, kModLfoShapeLabels, 5},
+            {"LFO Rate",   0.1f, 20.0f,  2.0f,   "Hz", false},
+            {"Mod1 Src",   0.0f,  5.0f,  1.0f,   "",  false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod1 Dst",   0.0f,  5.0f,  1.0f,   "",  false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod1 Amt",  -1.0f,  1.0f,  0.0f,   "",  false, false, WidgetHint::DentedKnob},
+            {"Mod2 Src",   0.0f,  5.0f,  2.0f,   "",  false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod2 Dst",   0.0f,  5.0f,  1.0f,   "",  false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod2 Amt",  -1.0f,  1.0f,  0.0f,   "",  false, false, WidgetHint::DentedKnob},
         };
         return infos[std::clamp(index, 0, kParamCount - 1)];
     }
@@ -119,9 +132,14 @@ private:
     Voice m_voices[kMaxVoices];
     int64_t m_voiceCounter = 0;
     float m_pitchBend = 0.0f;
+    float m_modWheel = 0.0f;
+    ModLfo m_modLfo;
     uint32_t m_noiseRng = 54321;
 
-    float m_params[kParamCount] = {0.0f, 0.3f, 0.7f, 0.8f, 0.2f, 0.0f, 0.005f, 0.7f};
+    float m_params[kParamCount] = {
+        0.0f, 0.3f, 0.7f, 0.8f, 0.2f, 0.0f, 0.005f, 0.7f,
+        0.0f, 2.0f, 1.0f, 1.0f, 0.0f, 2.0f, 1.0f, 0.0f
+    };
 };
 
 } // namespace instruments

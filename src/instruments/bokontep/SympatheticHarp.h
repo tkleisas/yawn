@@ -48,6 +48,7 @@ public:
         outDcYL_ = 0.0f;
         outDcXR_ = 0.0f;
         outDcYR_ = 0.0f;
+        harpEnergy_ = 0.0f;
     }
 
     static int quantizeNoteToScale(int midiNote, SympatheticMode mode, int root) {
@@ -134,73 +135,147 @@ public:
         }
     }
 
+    void processBlock(const float* bridgeInput,
+                      const PedalState& pedals,
+                      const GlobalParams& params,
+                      const std::array<KeyPrepSlot, kNumKeys>& prepSlots,
+                      float* outL,
+                      float* outR,
+                      int numSamples) {
+        if (numSamples <= 0) return;
+
+        const float sympAmount = std::clamp(params.sympathetic, 0.0f, 1.0f);
+        if (sympAmount <= 0.001f) {
+            std::fill(outL, outL + numSamples, 0.0f);
+            std::fill(outR, outR + numSamples, 0.0f);
+            return;
+        }
+
+        const bool isUpright = (params.model == PianoModel::Upright);
+        const float lpAlpha = isUpright ? 0.32f : 0.44f;
+        const float modelCoupling = isUpright ? 0.012f : 0.017f;
+        const float exciteGain = modelCoupling * sympAmount;
+        const float width = std::clamp(params.stereoWidth, 0.0f, 1.0f);
+        const float droneLift = std::clamp(params.sympDrone, 0.0f, 1.0f);
+        const float outScale = 0.48f * sympAmount;
+
+        // Process in fixed-size stack chunks (zero heap allocation, L1-cache friendly)
+        constexpr int kChunk = 64;
+        float exciteBuf[kChunk];
+        float sumL[kChunk];
+        float sumR[kChunk];
+
+        int offset = 0;
+        while (offset < numSamples) {
+            const int n = std::min(kChunk, numSamples - offset);
+
+            // 1. Pre-filter bridge excitation and measure peak input energy
+            float maxExcite = 0.0f;
+            for (int s = 0; s < n; ++s) {
+                const float bi = bridgeInput[offset + s];
+                const float hp = bi - inHpX1_ + 0.991f * inHpY1_;
+                inHpX1_ = bi;
+                inHpY1_ = hp;
+                inLp_ += lpAlpha * (hp - inLp_);
+                const float ex = inLp_ * exciteGain;
+                exciteBuf[s] = ex;
+                const float aex = std::abs(ex);
+                if (aex > maxExcite) maxExcite = aex;
+            }
+
+            // Auto-sleep when bridge input and sympathetic harp are both silent
+            if (maxExcite < 1.0e-7f && harpEnergy_ < 1.0e-7f) {
+                std::fill(outL + offset, outL + offset + n, 0.0f);
+                std::fill(outR + offset, outR + offset + n, 0.0f);
+                offset += n;
+                continue;
+            }
+
+            std::fill(sumL, sumL + n, 0.0f);
+            std::fill(sumR, sumR + n, 0.0f);
+
+            float maxStringEnergy = 0.0f;
+            for (int i = 0; i < kNumKeys; ++i) {
+                auto& str = strings_[static_cast<size_t>(i)];
+                const int midiNote = kFirstNote + i;
+                float damper = pedals.getDamperAmount(midiNote, str.hasDamper);
+                damper *= (1.0f - droneLift);
+
+                const auto& prep = prepSlots[static_cast<size_t>(i)];
+                if (prep.type == PrepType::FeltMute) {
+                    damper = std::clamp(damper + 0.85f * prep.intensity, 0.0f, 1.0f);
+                }
+
+                const float exScale = 1.0f - 0.92f * damper;
+                if (str.energy < 1.0e-6f && (damper > 0.98f || maxExcite * exScale < 1.0e-7f)) {
+                    continue;
+                }
+
+                const float pan = (str.keyPos * 2.0f - 1.0f) * 0.72f * width;
+                const float gR = 0.5f * (1.0f + pan);
+                const float gL = 1.0f - gR;
+                const float dampAtten = (damper > 0.001f) ? (1.0f - 0.16f * damper * damper) : 1.0f;
+                const float effLoopGain = str.loopGain * dampAtten;
+                const size_t mask = str.mask;
+                const size_t intDelay = str.intDelay;
+                const float frac = str.frac;
+                const float lpCoeff = str.lpCoeff;
+                float* buf = str.buf.data();
+                size_t wIdx = str.writeIdx;
+                float lpSt = str.lpState;
+                float eng = str.energy;
+
+                for (int s = 0; s < n; ++s) {
+                    const size_t idx0 = (wIdx - intDelay) & mask;
+                    const size_t idx1 = (idx0 - 1) & mask;
+                    const float delayed = buf[idx0] + frac * (buf[idx1] - buf[idx0]);
+
+                    lpSt += lpCoeff * (delayed - lpSt);
+                    float next = lpSt * effLoopGain + exciteBuf[s] * exScale;
+                    if (std::abs(next) < 1.0e-18f) {
+                        next = 0.0f;
+                    }
+
+                    buf[wIdx] = next;
+                    wIdx = (wIdx + 1) & mask;
+
+                    eng = eng * 0.997f + std::abs(delayed) * 0.003f;
+                    sumL[s] += delayed * gL;
+                    sumR[s] += delayed * gR;
+                }
+
+                str.writeIdx = wIdx;
+                str.lpState = lpSt;
+                str.energy = eng;
+                if (eng > maxStringEnergy) maxStringEnergy = eng;
+            }
+
+            harpEnergy_ = std::max(maxStringEnergy, maxExcite);
+
+            for (int s = 0; s < n; ++s) {
+                const float dcL = sumL[s] - outDcXL_ + 0.996f * outDcYL_;
+                outDcXL_ = sumL[s];
+                outDcYL_ = dcL;
+
+                const float dcR = sumR[s] - outDcXR_ + 0.996f * outDcYR_;
+                outDcXR_ = sumR[s];
+                outDcYR_ = dcR;
+
+                outL[offset + s] = dcL * outScale;
+                outR[offset + s] = dcR * outScale;
+            }
+
+            offset += n;
+        }
+    }
+
     void processSample(float bridgeInput,
                        const PedalState& pedals,
                        const GlobalParams& params,
                        const std::array<KeyPrepSlot, kNumKeys>& prepSlots,
                        float& outL,
                        float& outR) {
-        const float sympAmount = std::clamp(params.sympathetic, 0.0f, 1.0f);
-        if (sympAmount <= 0.001f) {
-            outL = 0.0f;
-            outR = 0.0f;
-            return;
-        }
-
-        const float hp = bridgeInput - inHpX1_ + 0.991f * inHpY1_;
-        inHpX1_ = bridgeInput;
-        inHpY1_ = hp;
-
-        const bool isUpright = (params.model == PianoModel::Upright);
-        const float lpAlpha = isUpright ? 0.32f : 0.44f;
-        inLp_ += lpAlpha * (hp - inLp_);
-
-        const float modelCoupling = isUpright ? 0.012f : 0.017f;
-        const float excitation = inLp_ * modelCoupling * sympAmount;
-
-        float sumL = 0.0f;
-        float sumR = 0.0f;
-        const float width = std::clamp(params.stereoWidth, 0.0f, 1.0f);
-        const float droneLift = std::clamp(params.sympDrone, 0.0f, 1.0f);
-
-        for (int i = 0; i < kNumKeys; ++i) {
-            auto& s = strings_[static_cast<size_t>(i)];
-            const int midiNote = kFirstNote + i;
-            float damper = pedals.getDamperAmount(midiNote, s.hasDamper);
-
-            // Drone Sustain lifts sympathetic dampers even without holding the sustain pedal
-            damper *= (1.0f - droneLift);
-
-            const auto& prep = prepSlots[static_cast<size_t>(i)];
-            if (prep.type == PrepType::FeltMute) {
-                damper = std::clamp(damper + 0.85f * prep.intensity, 0.0f, 1.0f);
-            }
-
-            if (damper > 0.98f && s.energy < 1.0e-6f) {
-                continue;
-            }
-
-            const float effExcite = excitation * (1.0f - 0.92f * damper);
-            const float y = s.step(effExcite, damper);
-
-            const float pan = (s.keyPos * 2.0f - 1.0f) * 0.72f * width;
-            const float gR = 0.5f * (1.0f + pan);
-            const float gL = 1.0f - gR;
-            sumL += y * gL;
-            sumR += y * gR;
-        }
-
-        const float dcL = sumL - outDcXL_ + 0.996f * outDcYL_;
-        outDcXL_ = sumL;
-        outDcYL_ = dcL;
-
-        const float dcR = sumR - outDcXR_ + 0.996f * outDcYR_;
-        outDcXR_ = sumR;
-        outDcYR_ = dcR;
-
-        const float outScale = 0.48f * sympAmount;
-        outL = dcL * outScale;
-        outR = dcR * outScale;
+        processBlock(&bridgeInput, pedals, params, prepSlots, &outL, &outR, 1);
     }
 
     // Aggregates the 88 sympathetic string energies into 24 visual harp bins for UI telemetry.
@@ -295,6 +370,7 @@ private:
     float outDcYL_ = 0.0f;
     float outDcXR_ = 0.0f;
     float outDcYR_ = 0.0f;
+    float harpEnergy_ = 0.0f;
 };
 
 } // namespace bokontep

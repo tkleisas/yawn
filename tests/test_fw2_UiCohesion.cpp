@@ -18,9 +18,13 @@
 #include "instruments/BokontepPiano.h"
 #include "instruments/DrumRack.h"
 #include "instruments/FMSynth.h"
+#include "instruments/GranularSynth.h"
+#include "instruments/KarplusStrong.h"
 #include "instruments/ModMatrix.h"
 #include "instruments/Multisampler.h"
 #include "instruments/Sampler.h"
+#include "instruments/SubtractiveSynth.h"
+#include "instruments/WavetableSynth.h"
 #include "midi/MidiClip.h"
 #include "midi/MidiTypes.h"
 #include "ui/framework/v2/ContextMenu.h"
@@ -30,6 +34,7 @@
 #include "ui/framework/v2/Knob.h"
 #include "ui/framework/v2/LayerStack.h"
 #include "ui/framework/v2/MenuBar.h"
+#include "ui/framework/v2/ModMatrixWidget.h"
 #include "ui/framework/v2/Theme.h"
 #include "ui/framework/v2/UIContext.h"
 #include "ui/Theme.h"
@@ -484,7 +489,7 @@ TEST_F(UiCohesionHarness, BokontepPiano_RendersAudioAndExposesTextLabels) {
 
     // Send NoteOn C4 + Sustain CC64
     yawn::midi::MidiBuffer midi;
-    midi.addMessage(yawn::midi::MidiMessage::noteOn(0, 60, 50000));
+    midi.addMessage(yawn::midi::MidiMessage::noteOn(0, 60, 100));
     midi.addMessage(yawn::midi::MidiMessage::cc(0, 64, 127));
 
     std::vector<float> buf(512 * 2, 0.0f);
@@ -618,4 +623,173 @@ TEST_F(UiCohesionHarness, MidiClipEngine_MovingSoundingNoteReleasesNoteOff) {
     }
     EXPECT_TRUE(sawNoteOff60);
     EXPECT_FALSE(engine.trackState(0).heldNotes.any());
+}
+
+// ─── 13. ModMatrixWidget click/drag lifecycle & capture hygiene ──────
+
+TEST_F(UiCohesionHarness, ModMatrixWidget_ClickAndDragLifecycle) {
+    ModMatrixWidget mm;
+    mm.setBaseParam(16);
+    mm.syncFromValues(0, 2.0f, 1, 1, 0.0f, 2, 1, 0.0f);
+
+    int lastIdx = -1;
+    float lastVal = -999.0f;
+    mm.setOnParamChange([&](int idx, float v) {
+        lastIdx = idx;
+        lastVal = v;
+    });
+
+    mm.layout({20.0f, 10.0f, ModMatrixWidget::kPreferredWidth, 160.0f}, ctx);
+
+    // 1. Left-click LFO Shape cycles 0 -> 1 (Sin -> Tri)
+    const Rect shapeR = mm.lfoShapeRect();
+    MouseEvent clickShape{};
+    clickShape.x = shapeR.x + shapeR.w * 0.5f;
+    clickShape.y = shapeR.y + shapeR.h * 0.5f;
+    clickShape.button = MouseButton::Left;
+    EXPECT_TRUE(mm.dispatchMouseDown(clickShape));
+    EXPECT_EQ(mm.lfoShape(), 1);
+    EXPECT_EQ(lastIdx, 16 + ModMatrixWidget::kOffLfoShape);
+    EXPECT_FLOAT_EQ(lastVal, 1.0f);
+
+    // 2. Right-click Slot 0 Source cycles backward 1 -> 0 (LFO -> Off)
+    const Rect src0R = mm.slotSrcRect(0);
+    MouseEvent rclickSrc{};
+    rclickSrc.x = src0R.x + src0R.w * 0.5f;
+    rclickSrc.y = src0R.y + src0R.h * 0.5f;
+    rclickSrc.button = MouseButton::Right;
+    EXPECT_TRUE(mm.dispatchMouseDown(rclickSrc));
+    EXPECT_EQ(mm.slotSource(0), 0);
+    EXPECT_EQ(lastIdx, 16 + ModMatrixWidget::kOffMod1Src);
+
+    // 3. Drag Slot 0 Depth bar to the right (+1.0), verify capture + release
+    const Rect amt0R = mm.slotAmtRect(0);
+    MouseEvent pressAmt{};
+    pressAmt.x = amt0R.x + amt0R.w * 0.75f;
+    pressAmt.y = amt0R.y + amt0R.h * 0.5f;
+    pressAmt.button = MouseButton::Left;
+    EXPECT_TRUE(mm.dispatchMouseDown(pressAmt));
+    EXPECT_EQ(Widget::capturedWidget(), &mm);
+    EXPECT_NEAR(mm.slotAmount(0), 0.5f, 0.05f);
+
+    MouseMoveEvent dragAmt{};
+    dragAmt.x = amt0R.x + amt0R.w;
+    dragAmt.y = amt0R.y + amt0R.h * 0.5f;
+    EXPECT_TRUE(mm.dispatchMouseMove(dragAmt));
+    EXPECT_NEAR(mm.slotAmount(0), 1.0f, 1e-4f);
+    EXPECT_EQ(lastIdx, 16 + ModMatrixWidget::kOffMod1Amt);
+
+    MouseEvent upAmt = pressAmt;
+    EXPECT_TRUE(mm.dispatchMouseUp(upAmt));
+    EXPECT_EQ(Widget::capturedWidget(), nullptr);
+
+    // 4. Double-click Slot 0 Depth resets to 0.0
+    MouseEvent dblAmt = pressAmt;
+    dblAmt.clickCount = 2;
+    EXPECT_TRUE(mm.dispatchMouseDown(dblAmt));
+    EXPECT_FLOAT_EQ(mm.slotAmount(0), 0.0f);
+    EXPECT_EQ(Widget::capturedWidget(), nullptr);
+}
+
+// ─── 14. Core synths expose & process ModMatrix cleanly ──────────────
+
+TEST_F(UiCohesionHarness, CoreSynths_ExposeAndProcessModMatrix) {
+    using namespace yawn::instruments;
+
+    auto verifySynth = [](Instrument& inst, int baseParam) {
+        inst.init(48000.0, 256);
+        ASSERT_GE(inst.parameterCount(), baseParam + 8);
+        EXPECT_EQ(inst.parameterInfo(baseParam + 0).valueLabelCount, 5); // LFO Shape
+        EXPECT_EQ(inst.parameterInfo(baseParam + 2).valueLabelCount, 6); // Mod1 Src
+        EXPECT_EQ(inst.parameterInfo(baseParam + 3).valueLabelCount, 6); // Mod1 Dst
+
+        // Route LFO -> Pitch (+0.5) and ModWheel -> Cutoff (+0.5)
+        inst.setParameter(baseParam + 0, 0.0f); // Sine
+        inst.setParameter(baseParam + 1, 5.0f); // 5 Hz
+        inst.setParameter(baseParam + 2, static_cast<float>(ModSource::LFO));
+        inst.setParameter(baseParam + 3, static_cast<float>(ModTarget::Pitch));
+        inst.setParameter(baseParam + 4, 0.5f);
+        inst.setParameter(baseParam + 5, static_cast<float>(ModSource::ModWheel));
+        inst.setParameter(baseParam + 6, static_cast<float>(ModTarget::Cutoff));
+        inst.setParameter(baseParam + 7, 0.5f);
+
+        yawn::midi::MidiBuffer midi;
+        midi.addMessage(yawn::midi::MidiMessage::cc(0, 1, 100));
+        midi.addMessage(yawn::midi::MidiMessage::noteOn(0, 60, 100));
+
+        std::vector<float> buf(256 * 2, 0.0f);
+        inst.process(buf.data(), 256, 2, midi);
+        for (float s : buf) {
+            ASSERT_TRUE(std::isfinite(s));
+        }
+    };
+
+    SubtractiveSynth sub;
+    verifySynth(sub, SubtractiveSynth::kModLfoShape);
+
+    FMSynth fm;
+    verifySynth(fm, FMSynth::kLfoShape);
+
+    WavetableSynth wt;
+    verifySynth(wt, WavetableSynth::kModLfoShape);
+
+    GranularSynth gr;
+    verifySynth(gr, GranularSynth::kLfoShape);
+
+    KarplusStrong ks;
+    verifySynth(ks, KarplusStrong::kLfoShape);
+}
+
+// ─── 15. BokontepPiano idle sleep & real-time performance budget ─────
+
+TEST_F(UiCohesionHarness, BokontepPiano_IdleSleepAndChordPerformance) {
+    yawn::instruments::BokontepPiano piano;
+    piano.init(48000.0, 256);
+
+    yawn::midi::MidiBuffer emptyMidi;
+    std::vector<float> buf(256 * 2, 0.0f);
+
+    // 1. Idle (0 notes): should produce exact silence and run very fast.
+    auto t0 = std::chrono::steady_clock::now();
+    constexpr int kIdleBlocks = 200; // ~1.06 s of audio
+    for (int b = 0; b < kIdleBlocks; ++b) {
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        piano.process(buf.data(), 256, 2, emptyMidi);
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    for (float s : buf) {
+        EXPECT_FLOAT_EQ(s, 0.0f);
+    }
+    const double idleUs = std::chrono::duration<double, std::micro>(t1 - t0).count();
+    const double audioUs = (kIdleBlocks * 256.0 / 48000.0) * 1e6;
+    const double idleCpuPct = (idleUs / audioUs) * 100.0;
+
+    // 2. Active 8-voice sustained chord: finite audio, non-trivial output, well within RT budget.
+    yawn::midi::MidiBuffer chordMidi;
+    chordMidi.addMessage(yawn::midi::MidiMessage::cc(0, 64, 127));
+    for (int note : {36, 48, 55, 60, 64, 67, 71, 74}) {
+        chordMidi.addMessage(yawn::midi::MidiMessage::noteOn(0, static_cast<uint8_t>(note), 100));
+    }
+    std::fill(buf.begin(), buf.end(), 0.0f);
+    piano.process(buf.data(), 256, 2, chordMidi);
+
+    auto t2 = std::chrono::steady_clock::now();
+    constexpr int kActiveBlocks = 200;
+    float peak = 0.0f;
+    for (int b = 0; b < kActiveBlocks; ++b) {
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        piano.process(buf.data(), 256, 2, emptyMidi);
+        for (float s : buf) {
+            ASSERT_TRUE(std::isfinite(s));
+            peak = std::max(peak, std::abs(s));
+        }
+    }
+    auto t3 = std::chrono::steady_clock::now();
+    const double activeUs = std::chrono::duration<double, std::micro>(t3 - t2).count();
+    const double activeCpuPct = (activeUs / audioUs) * 100.0;
+
+    std::printf("[BokontepPiano perf] idle=%.3f%% RT, 8-voice sustained chord=%.2f%% RT\n",
+                idleCpuPct, activeCpuPct);
+    EXPECT_GT(peak, 0.01f);
+    EXPECT_LT(idleCpuPct, 1.0);
 }

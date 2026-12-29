@@ -20,6 +20,8 @@ void GranularSynth::reset() {
     m_grainTimer = 0.0;
     m_scanPos = 0.0;
     m_rngState = 12345u;
+    m_modLfo.reset();
+    m_modWheel = 0.0f;
 }
 
 void GranularSynth::publishSample(std::shared_ptr<const SampleData> sd) {
@@ -72,7 +74,6 @@ void GranularSynth::process(float* buffer, int numFrames, int numChannels,
     const float sprayMs     = m_params[kSpray];
     const int   shape       = static_cast<int>(m_params[kShape]);
     const float scan        = m_params[kScan];
-    const float filterCut   = cutoffNormToHz(m_params[kFilterCutoff]);
     const float filterReso  = m_params[kFilterReso];
     const float stereoW     = m_params[kStereoWidth];
     const bool  reverse     = m_params[kReverse] > 0.5f;
@@ -88,6 +89,8 @@ void GranularSynth::process(float* buffer, int numFrames, int numChannels,
             noteOn(ev.note, ev.velocity, ev.channel);
         } else if (ev.isNoteOff()) {
             noteOff(ev.note, ev.channel);
+        } else if (ev.isCC() && ev.ccNumber == 1) {
+            m_modWheel = static_cast<float>(midi::Convert::cc32to7(ev.value)) / 127.0f;
         } else if (ev.isCC() && ev.ccNumber == 123) {
             for (auto& v : m_voices) {
                 if (v.active) { v.ampEnv.gate(false); }
@@ -96,16 +99,53 @@ void GranularSynth::process(float* buffer, int numFrames, int numChannels,
     }
 
     int activeVoices = 0;
-    for (auto& v : m_voices)
-        if (v.active) ++activeVoices;
+    const Voice* leadVoice = nullptr;
+    for (auto& v : m_voices) {
+        if (v.active) {
+            ++activeVoices;
+            if (!leadVoice || v.startOrder > leadVoice->startOrder)
+                leadVoice = &v;
+        }
+    }
     if (activeVoices == 0) return;
+
+    const int modLfoShape = std::clamp(static_cast<int>(std::round(m_params[kLfoShape])), 0, 4);
+    const float modLfoRate = std::clamp(m_params[kLfoRate], 0.1f, 20.0f);
+    const float modLfoVal = (numFrames > 0)
+        ? m_modLfo.process(m_sampleRate / static_cast<double>(numFrames),
+                           modLfoRate,
+                           static_cast<ModLfoShape>(modLfoShape))
+        : 0.0f;
+    const std::array<ModSlot, 2> modSlots = {{
+        { static_cast<ModSource>(std::clamp(static_cast<int>(std::round(m_params[kMod1Src])), 0, 5)),
+          static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(m_params[kMod1Dst])), 0, 5)),
+          std::clamp(m_params[kMod1Amt], -1.0f, 1.0f) },
+        { static_cast<ModSource>(std::clamp(static_cast<int>(std::round(m_params[kMod2Src])), 0, 5)),
+          static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(m_params[kMod2Dst])), 0, 5)),
+          std::clamp(m_params[kMod2Amt], -1.0f, 1.0f) }
+    }};
+    ModInputs modIn;
+    modIn.lfo      = modLfoVal;
+    modIn.velocity = leadVoice ? leadVoice->velocity : 0.0f;
+    modIn.keytrack = leadVoice ? (static_cast<float>(leadVoice->note) - 60.0f) / 60.0f : 0.0f;
+    modIn.modWheel = m_modWheel;
+    modIn.env      = leadVoice ? leadVoice->ampEnv.level() : 0.0f;
+    const ModOutputs mod = evalModMatrix(modSlots, modIn);
+
+    const float effFilterCut  = cutoffNormToHz(std::clamp(m_params[kFilterCutoff] + mod.cutoff, 0.0f, 1.0f));
+    const float effFilterReso = std::clamp(filterReso + mod.resonance, 0.0f, 1.0f);
+    const float effPitchSt    = pitchSt + mod.pitchSemi;
+    const float effVolume     = volume * std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+    const float pan           = std::clamp(mod.pan, -1.0f, 1.0f);
+    const float panL          = std::sqrt(0.5f * (1.0f - pan)) * 1.41421356f;
+    const float panR          = std::sqrt(0.5f * (1.0f + pan)) * 1.41421356f;
 
     m_scanPos += scan * (1.0 / m_sampleRate) * 0.5;
     m_scanPos -= std::floor(m_scanPos);
 
-    const float cutNorm = std::clamp(filterCut / static_cast<float>(m_sampleRate), 0.001f, 0.499f);
+    const float cutNorm = std::clamp(effFilterCut / static_cast<float>(m_sampleRate), 0.001f, 0.499f);
     const float g = std::tan(3.14159265f * cutNorm);
-    const float k = 2.0f - 2.0f * std::clamp(filterReso, 0.0f, 0.95f);
+    const float k = 2.0f - 2.0f * std::clamp(effFilterReso, 0.0f, 0.95f);
     const float a1 = 1.0f / (1.0f + g * (g + k));
     const float a2 = g * a1;
     const float a3 = g * a2;
@@ -116,7 +156,7 @@ void GranularSynth::process(float* buffer, int numFrames, int numChannels,
             m_grainTimer -= grainInterval;
             for (auto& v : m_voices) {
                 if (!v.active || v.ampEnv.isIdle()) continue;
-                spawnGrain(v, position, spread, sprayMs, pitchSt, jitter,
+                spawnGrain(v, position, spread, sprayMs, effPitchSt, jitter,
                            grainSizeSamples, shape, reverse, stereoW,
                            useSidechain);
             }
@@ -156,7 +196,7 @@ void GranularSynth::process(float* buffer, int numFrames, int numChannels,
         mixL *= envGain;
         mixR *= envGain;
 
-        if (filterCut < 19999.0f) {
+        if (effFilterCut < 19999.0f) {
             float v3 = mixL - m_filterIcL[1];
             float v1 = a1 * m_filterIcL[0] + a2 * v3;
             float v2 = m_filterIcL[1] + a2 * m_filterIcL[0] + a3 * v3;
@@ -172,9 +212,9 @@ void GranularSynth::process(float* buffer, int numFrames, int numChannels,
             mixR = v2;
         }
 
-        buffer[s * numChannels]     += mixL * volume;
+        buffer[s * numChannels]     += mixL * effVolume * panL;
         if (numChannels > 1)
-            buffer[s * numChannels + 1] += mixR * volume;
+            buffer[s * numChannels + 1] += mixR * effVolume * panR;
     }
 
     activeVoices = 0;

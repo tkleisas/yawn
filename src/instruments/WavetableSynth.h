@@ -25,6 +25,7 @@
 
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
+#include "instruments/ModMatrix.h"
 #include "effects/FreqMap.h"
 #include <algorithm>
 #include <memory>
@@ -67,6 +68,10 @@ public:
         kSubLevel,        // 0–1
         kUnisonDetune,    // 0–1: detune spread in semitones
         kVolume,          // 0–1
+        kModLfoShape,     // 0..4 (Sin/Tri/Saw/Sqr/S&H)
+        kModLfoRate,      // 0.1..20 Hz
+        kMod1Src, kMod1Dst, kMod1Amt,
+        kMod2Src, kMod2Dst, kMod2Amt,
         kParamCount
     };
 
@@ -132,6 +137,14 @@ public:
             {"Sub Level",   0.0f,  1.0f,   0.0f,  "",   false},
             {"Unison Det",  0.0f,  1.0f,   0.0f,  "st", false},
             {"Volume",      0.0f,  1.0f,   0.7f,  "",   false, false, WidgetHint::DentedKnob},
+            {"Mod LFO Shape", 0.0f, 4.0f,  0.0f,  "",   false, false, WidgetHint::StepSelector, kModLfoShapeLabels, 5},
+            {"Mod LFO Rate",  0.1f, 20.0f, 2.0f,  "Hz", false},
+            {"Mod1 Src",    0.0f,  5.0f,   1.0f,  "",   false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod1 Dst",    0.0f,  5.0f,   1.0f,  "",   false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod1 Amt",   -1.0f,  1.0f,   0.0f,  "",   false, false, WidgetHint::DentedKnob},
+            {"Mod2 Src",    0.0f,  5.0f,   2.0f,  "",   false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod2 Dst",    0.0f,  5.0f,   1.0f,  "",   false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod2 Amt",   -1.0f,  1.0f,   0.0f,  "",   false, false, WidgetHint::DentedKnob},
         };
         return infos[std::clamp(index, 0, kParamCount - 1)];
     }
@@ -182,6 +195,8 @@ private:
     int64_t m_voiceCounter = 0;
     float m_pitchBend = 0.0f;
     double m_lfoPhase = 0.0;
+    float m_modWheel = 0.0f;
+    ModLfo m_modLfo;
 
     float m_params[kParamCount] = {};
 };

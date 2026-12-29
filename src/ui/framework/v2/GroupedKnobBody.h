@@ -208,6 +208,10 @@ public:
         Widget* display = nullptr;
         float displayWidth = 0;
         std::vector<SectionDef> sections;
+        // Optional right-side display widget (e.g. ModMatrixWidget).
+        // GroupedKnobBody takes ownership on configure().
+        Widget* rightDisplay = nullptr;
+        float rightDisplayWidth = 0;
     };
 
     GroupedKnobBody() {
@@ -221,6 +225,8 @@ public:
     void configure(const Config& config, const std::vector<ParamDesc>& allParams) {
         m_display.reset(config.display);
         m_displayWidth = config.displayWidth;
+        m_rightDisplay.reset(config.rightDisplay);
+        m_rightDisplayWidth = config.rightDisplayWidth;
 
         for (auto& sd : config.sections) {
             InternalSection sec;
@@ -304,6 +310,7 @@ public:
         if (m_display) w += m_displayWidth + kSectionGap;
         for (auto& sec : m_sections)
             w += sectionWidth(sec) + kSectionGap;
+        if (m_rightDisplay) w += m_rightDisplayWidth + kSectionGap;
         return w;
     }
 
@@ -386,6 +393,11 @@ public:
 
             x += secW + kSectionGap;
         }
+
+        if (m_rightDisplay) {
+            m_rightDisplay->measure(Constraints::loose(m_rightDisplayWidth, h), ctx);
+            m_rightDisplay->layout({x, y, m_rightDisplayWidth, h}, ctx);
+        }
     }
 
 #ifdef YAWN_TEST_BUILD
@@ -418,6 +430,9 @@ public:
             for (auto& ke : sec.knobs)
                 ke.knob->render(ctx);
         }
+
+        if (m_rightDisplay)
+            m_rightDisplay->render(ctx);
     }
 #endif
 
@@ -436,6 +451,13 @@ public:
             if (e.x >= db.x && e.x < db.x + db.w &&
                 e.y >= db.y && e.y < db.y + db.h) {
                 if (m_display->dispatchScroll(e)) return true;
+            }
+        }
+        if (m_rightDisplay) {
+            const auto& rb = m_rightDisplay->bounds();
+            if (e.x >= rb.x && e.x < rb.x + rb.w &&
+                e.y >= rb.y && e.y < rb.y + rb.h) {
+                if (m_rightDisplay->dispatchScroll(e)) return true;
             }
         }
         return false;
@@ -490,6 +512,16 @@ public:
                 ev.lx = e.x - kb.x;
                 ev.ly = e.y - kb.y;
                 return ke.knob->dispatchMouseDown(ev);
+            }
+        }
+        if (m_rightDisplay) {
+            const auto& rb = m_rightDisplay->bounds();
+            if (e.x >= rb.x && e.x < rb.x + rb.w &&
+                e.y >= rb.y && e.y < rb.y + rb.h) {
+                MouseEvent ev = e;
+                ev.lx = e.x - rb.x;
+                ev.ly = e.y - rb.y;
+                return m_rightDisplay->dispatchMouseDown(ev);
             }
         }
         return false;
@@ -590,6 +622,8 @@ private:
 
     std::unique_ptr<Widget>           m_display;
     float                             m_displayWidth = 0;
+    std::unique_ptr<Widget>           m_rightDisplay;
+    float                             m_rightDisplayWidth = 0;
     std::vector<InternalSection>      m_sections;
 
     bool                              m_draggingDisplay = false;

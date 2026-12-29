@@ -20,6 +20,8 @@ void FMSynth::reset() {
             v.phase[o] = 0.0; v.prevOut[o] = 0.0f; v.env[o].reset();
         }
     }
+    m_modLfo.reset();
+    m_modWheel = 0.0f;
     m_voiceCounter = 0;
 }
 
@@ -29,6 +31,9 @@ void FMSynth::process(float* buffer, int numFrames, int numChannels,
         const auto& msg = midi[i];
         if (msg.isNoteOn()) noteOn(msg.note, msg.velocity, msg.channel);
         else if (msg.isNoteOff()) noteOff(msg.note, msg.channel);
+        else if (msg.isCC() && msg.ccNumber == 1) {
+            m_modWheel = static_cast<float>(midi::Convert::cc32to7(msg.value)) / 127.0f;
+        }
         else if (msg.isCC() && msg.ccNumber == 123) {
             for (auto& v : m_voices)
                 if (v.active) { for (auto& e : v.env) e.gate(false); }
@@ -38,31 +43,52 @@ void FMSynth::process(float* buffer, int numFrames, int numChannels,
     }
 
     const auto& algo = kAlgorithms[m_algorithm];
+    const float modLfoVal = (numFrames > 0)
+        ? m_modLfo.process(m_sampleRate / static_cast<double>(numFrames),
+                           m_lfoRate,
+                           static_cast<ModLfoShape>(m_lfoShape))
+        : 0.0f;
 
     for (int v = 0; v < kMaxVoices; ++v) {
         auto& voice = m_voices[v];
         if (!voice.active) continue;
 
+        ModInputs modIn;
+        modIn.lfo      = modLfoVal;
+        modIn.velocity = voice.velocity;
+        modIn.keytrack = (static_cast<float>(voice.note) - 60.0f) / 60.0f;
+        modIn.modWheel = m_modWheel;
+        modIn.env      = voice.env[0].level();
+        const ModOutputs mod = evalModMatrix(m_modSlots, modIn);
+
         float baseFreq = noteToFreq(voice.note) *
-            std::pow(2.0f, m_pitchBend * 2.0f / 12.0f);
+            std::pow(2.0f, (m_pitchBend * 2.0f + mod.pitchSemi) / 12.0f);
+        // Cutoff target scales FM modulation depth (spectral brightness);
+        // Resonance target modulates operator 4 self-feedback.
+        const float effModIndex = std::clamp(1.0f + mod.cutoff * 2.0f, 0.0f, 3.0f);
+        const float effFeedback = std::clamp(m_feedback + mod.resonance, 0.0f, 1.0f);
+        const float effAmpGain  = std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+        const float pan         = std::clamp(mod.pan, -1.0f, 1.0f);
+        const float panL        = std::sqrt(0.5f * (1.0f - pan));
+        const float panR        = std::sqrt(0.5f * (1.0f + pan));
 
         for (int i = 0; i < numFrames; ++i) {
             float opOut[kNumOps] = {};
 
             // Process operators from highest to lowest (modulators first)
             for (int op = kNumOps - 1; op >= 0; --op) {
-                float modIn = 0.0f;
+                float modInSig = 0.0f;
                 for (int src = 0; src < kNumOps; ++src)
                     if (algo.modMatrix[op][src])
-                        modIn += opOut[src];
+                        modInSig += opOut[src] * effModIndex;
 
                 // Self-feedback on operator 3 (highest)
                 if (op == kNumOps - 1)
-                    modIn += voice.prevOut[op] * m_feedback;
+                    modInSig += voice.prevOut[op] * effFeedback;
 
                 float freq = baseFreq * m_opRatio[op];
                 float envVal = voice.env[op].process();
-                float totalPhase = (float)voice.phase[op] + modIn;
+                float totalPhase = (float)voice.phase[op] + modInSig;
                 opOut[op] = std::sin(totalPhase * 2.0f * (float)M_PI) *
                             m_opLevel[op] * envVal;
 
@@ -77,10 +103,13 @@ void FMSynth::process(float* buffer, int numFrames, int numChannels,
                 if (algo.isCarrier[op])
                     sample += opOut[op];
 
-            sample *= voice.velocity * m_volume;
-            buffer[i * numChannels + 0] += sample;
-            if (numChannels > 1)
-                buffer[i * numChannels + 1] += sample;
+            sample *= voice.velocity * m_volume * effAmpGain;
+            if (numChannels > 1) {
+                buffer[i * numChannels + 0] += sample * panL * 1.41421356f;
+                buffer[i * numChannels + 1] += sample * panR * 1.41421356f;
+            } else {
+                buffer[i * numChannels + 0] += sample;
+            }
         }
 
         // Check if all envelopes idle → deactivate voice

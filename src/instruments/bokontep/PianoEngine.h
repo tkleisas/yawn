@@ -146,32 +146,58 @@ public:
         }
     }
 
+    static inline float fastTanh(float x) {
+        if (x > 3.0f) return 1.0f;
+        if (x < -3.0f) return -1.0f;
+        const float x2 = x * x;
+        return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+    }
+
     void processBlock(float* outL, float* outR, int numSamples) {
+        if (numSamples <= 0) return;
+
         const float gain = params_.masterGain;
-        for (int i = 0; i < numSamples; ++i) {
-            float voiceL = 0.0f;
-            float voiceR = 0.0f;
-            float bridgeSum = 0.0f;
+        constexpr int kChunk = 64;
+        alignas(32) float voiceL[kChunk];
+        alignas(32) float voiceR[kChunk];
+        alignas(32) float bridge[kChunk];
+        alignas(32) float sympL[kChunk];
+        alignas(32) float sympR[kChunk];
+        alignas(32) float encL[kChunk];
+        alignas(32) float encR[kChunk];
+
+        int offset = 0;
+        while (offset < numSamples) {
+            const int n = std::min(kChunk, numSamples - offset);
+
+            std::fill(voiceL, voiceL + n, 0.0f);
+            std::fill(voiceR, voiceR + n, 0.0f);
+            std::fill(bridge, bridge + n, 0.0f);
 
             for (auto& v : voices_) {
                 if (v.isActive()) {
-                    v.processSample(pedals_, voiceL, voiceR, bridgeSum);
+                    v.processBlock(pedals_, voiceL, voiceR, bridge, n);
                 }
             }
 
-            // 88-string Sympathetic Harp excited by the summed bridge signal
-            float sympL = 0.0f;
-            float sympR = 0.0f;
-            harp_.processSample(bridgeSum, pedals_, params_, prepSlots_, sympL, sympR);
+            // 88-string Sympathetic Harp (auto-sleeps when silent)
+            harp_.processBlock(bridge, pedals_, params_, prepSlots_, sympL, sympR, n);
 
-            // Soundboard modal bank + FDN enclosure (Grand lid / Upright cabinet)
-            float encL = 0.0f;
-            float encR = 0.0f;
-            enclosure_.processSample(voiceL + sympL, voiceR + sympR, params_, encL, encR);
+            for (int i = 0; i < n; ++i) {
+                voiceL[i] += sympL[i];
+                voiceR[i] += sympR[i];
+            }
 
-            // Gentle soft-clip safety stage
-            outL[i] = std::tanh(encL * gain);
-            outR[i] = std::tanh(encR * gain);
+            // Soundboard modal bank + FDN enclosure (auto-sleeps when silent)
+            enclosure_.processBlock(voiceL, voiceR, params_, encL, encR, n);
+
+            // Fast Padé soft-clip safety stage
+            for (int i = 0; i < n; ++i) {
+                outL[offset + i] = fastTanh(encL[i] * gain);
+                outR[offset + i] = fastTanh(encR[i] * gain);
+            }
+
+            offset += n;
         }
     }
 

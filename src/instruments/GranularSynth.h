@@ -3,6 +3,7 @@
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
 #include "instruments/SampleData.h"
+#include "instruments/ModMatrix.h"
 #include "effects/FreqMap.h"
 #include <atomic>
 #include <memory>
@@ -19,7 +20,7 @@ class GranularSynth : public Instrument {
 public:
     static constexpr int kMaxVoices = 8;
     static constexpr int kMaxGrains = 64;
-    static constexpr int kParamCount = 17;
+    static constexpr int kParamCount = 25;
     static constexpr int kSidechainRingSeconds = 2;
 
     static float cutoffNormToHz(float x) { return effects::logNormToHz(x, 20.0f, 20000.0f); }
@@ -46,6 +47,10 @@ public:
         kJitter,
         kVolume,
         kSidechainInput,
+        kLfoShape,
+        kLfoRate,
+        kMod1Src, kMod1Dst, kMod1Amt,
+        kMod2Src, kMod2Dst, kMod2Amt,
     };
 
     const char* name() const override { return "Granular Synth"; }
@@ -99,6 +104,14 @@ public:
             {"Jitter",        0.0f,   1.0f,   0.0f,  "",    false},
             {"Volume",        0.0f,   1.0f,   0.8f,  "",    false, false, WidgetHint::DentedKnob},
             {"Sidechain In",  0.0f,   1.0f,   0.0f,  "",    true},
+            {"LFO Shape",     0.0f,   4.0f,   0.0f,  "",    false, false, WidgetHint::StepSelector, kModLfoShapeLabels, 5},
+            {"LFO Rate",      0.1f,  20.0f,   2.0f,  "Hz",  false},
+            {"Mod1 Src",      0.0f,   5.0f,   1.0f,  "",    false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod1 Dst",      0.0f,   5.0f,   1.0f,  "",    false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod1 Amt",     -1.0f,   1.0f,   0.0f,  "",    false, false, WidgetHint::DentedKnob},
+            {"Mod2 Src",      0.0f,   5.0f,   2.0f,  "",    false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod2 Dst",      0.0f,   5.0f,   1.0f,  "",    false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod2 Amt",     -1.0f,   1.0f,   0.0f,  "",    false, false, WidgetHint::DentedKnob},
         };
         return info[std::clamp(index, 0, kParamCount - 1)];
     }
@@ -168,6 +181,9 @@ private:
 
     float m_filterIcL[2] = {};
     float m_filterIcR[2] = {};
+
+    float m_modWheel = 0.0f;
+    ModLfo m_modLfo;
 
     std::vector<float> m_scRing;
     int m_scRingSize = 0;

@@ -50,6 +50,7 @@
 #include "ui/framework/v2/LFODisplayWidget.h"
 #include "ui/framework/v2/PolivoksPanel.h"
 #include "ui/framework/v2/BokontepPianoPanel.h"
+#include "ui/framework/v2/ModMatrixWidget.h"
 
 #include <cmath>
 
@@ -94,9 +95,39 @@ using Access = detail::DisplayRegistryAccess;
 
 namespace {
 
+// ── Shared Mod Matrix right-panel helper ──────────────────────────
+// Attaches a compact visual ModMatrixWidget to the right side of a
+// GroupedKnobBody for any instrument exposing the standard 8 contiguous
+// modulation parameters starting at `baseParam`.
+void attachModMatrix(DeviceDisplaySetup& out, const DisplayBuildArgs& args,
+                     instruments::Instrument* inst, int baseParam) {
+    auto* mm = new ModMatrixWidget();
+    mm->setBaseParam(baseParam);
+    auto setParam = args.setParam;
+    mm->setOnParamChange([setParam](int idx, float v) {
+        if (setParam) setParam(idx, v);
+    });
+    out.config.rightDisplay = mm;
+    out.config.rightDisplayWidth = ModMatrixWidget::kPreferredWidth;
+    auto prevUpdater = std::move(out.updater);
+    out.updater = [prev = std::move(prevUpdater), mm, inst, baseParam]() mutable {
+        if (prev) prev();
+        if (!inst) return;
+        mm->syncFromValues(
+            static_cast<int>(std::round(inst->getParameter(baseParam + 0))),
+            inst->getParameter(baseParam + 1),
+            static_cast<int>(std::round(inst->getParameter(baseParam + 2))),
+            static_cast<int>(std::round(inst->getParameter(baseParam + 3))),
+            inst->getParameter(baseParam + 4),
+            static_cast<int>(std::round(inst->getParameter(baseParam + 5))),
+            static_cast<int>(std::round(inst->getParameter(baseParam + 6))),
+            inst->getParameter(baseParam + 7));
+    };
+}
+
 // ── Instrument builders ───────────────────────────────────────────
 
-DeviceDisplaySetup buildFMSynth(const DisplayBuildArgs&, instruments::Instrument* inst) {
+DeviceDisplaySetup buildFMSynth(const DisplayBuildArgs& args, instruments::Instrument* inst) {
     DeviceDisplaySetup out;
     auto* algoW = new FMAlgorithmWidget();
     out.config.display = algoW;
@@ -114,6 +145,7 @@ DeviceDisplaySetup buildFMSynth(const DisplayBuildArgs&, instruments::Instrument
         algoW->setOpLevels(inst->getParameter(2), inst->getParameter(6),
                            inst->getParameter(10), inst->getParameter(14));
     };
+    attachModMatrix(out, args, inst, instruments::FMSynth::kLfoShape);
     return out;
 }
 
@@ -155,7 +187,7 @@ DeviceDisplaySetup buildBokontepPiano(const DisplayBuildArgs&, instruments::Inst
     return out;
 }
 
-DeviceDisplaySetup buildSubSynth(const DisplayBuildArgs&, instruments::Instrument* inst) {
+DeviceDisplaySetup buildSubSynth(const DisplayBuildArgs& args, instruments::Instrument* inst) {
     DeviceDisplaySetup out;
     auto* panel = new SubSynthDisplayPanel();
     out.config.display = panel;
@@ -183,10 +215,11 @@ DeviceDisplaySetup buildSubSynth(const DisplayBuildArgs&, instruments::Instrumen
             inst->getParameter(16), inst->getParameter(17),
             inst->getParameter(18), inst->getParameter(19));
     };
+    attachModMatrix(out, args, inst, instruments::SubtractiveSynth::kModLfoShape);
     return out;
 }
 
-DeviceDisplaySetup buildSampler(const DisplayBuildArgs&, instruments::Instrument* inst) {
+DeviceDisplaySetup buildSampler(const DisplayBuildArgs& args, instruments::Instrument* inst) {
     DeviceDisplaySetup out;
     auto* samplerPanel = new SamplerDisplayPanel();
     out.config.display = samplerPanel;
@@ -196,9 +229,6 @@ DeviceDisplaySetup buildSampler(const DisplayBuildArgs&, instruments::Instrument
         {"LOOP",   {13, 8, 9}},
         {"FILTER", {12, 5, 6}},
         {"AMP",    {1, 2, 3, 4}},
-        {"LFO",    {16, 17}},
-        {"MOD 1",  {18, 19, 20}},
-        {"MOD 2",  {21, 22, 23}},
     };
     samplerPanel->setOnLoopChange([inst](float ls, float le) {
         if (!inst) return;
@@ -220,6 +250,7 @@ DeviceDisplaySetup buildSampler(const DisplayBuildArgs&, instruments::Instrument
                                       sampler->isPlaying());
         }
     };
+    attachModMatrix(out, args, inst, instruments::Sampler::kLfoShape);
     return out;
 }
 
@@ -314,10 +345,11 @@ DeviceDisplaySetup buildWavetable(const DisplayBuildArgs& args,
         if (table >= 0 && table < 6)
             wtPanel->setTableName(tableNames[table]);
     };
+    attachModMatrix(out, args, inst, instruments::WavetableSynth::kModLfoShape);
     return out;
 }
 
-DeviceDisplaySetup buildGranular(const DisplayBuildArgs&, instruments::Instrument* inst) {
+DeviceDisplaySetup buildGranular(const DisplayBuildArgs& args, instruments::Instrument* inst) {
     DeviceDisplaySetup out;
     auto* grPanel = new GranularDisplayPanel();
     out.config.display = grPanel;
@@ -345,6 +377,17 @@ DeviceDisplaySetup buildGranular(const DisplayBuildArgs&, instruments::Instrumen
             ? 1000.0f * gr->sampleFrames() / 44100.0f : 1.0f;
         grPanel->setGrainSize(grainMs / totalMs);
     };
+    attachModMatrix(out, args, inst, instruments::GranularSynth::kLfoShape);
+    return out;
+}
+
+DeviceDisplaySetup buildKarplusStrong(const DisplayBuildArgs& args, instruments::Instrument* inst) {
+    DeviceDisplaySetup out;
+    out.config.sections = {
+        {"STRING", {0, 1, 2, 3}},
+        {"BODY",   {4, 5, 6, 7}},
+    };
+    attachModMatrix(out, args, inst, instruments::KarplusStrong::kLfoShape);
     return out;
 }
 
@@ -630,9 +673,6 @@ DeviceDisplaySetup buildMultisampler(const DisplayBuildArgs& a, instruments::Ins
         {"FILTER",   {14, 4, 5, 6}},
         {"FILT ENV", {7, 8, 9, 10}},
         {"MISC",     {11, 12, 13}},
-        {"LFO",      {15, 16}},
-        {"MOD 1",    {17, 18, 19}},
-        {"MOD 2",    {20, 21, 22}},
     };
 
     // Edit a single zone's metadata in place. The audio thread
@@ -705,6 +745,7 @@ DeviceDisplaySetup buildMultisampler(const DisplayBuildArgs& a, instruments::Ins
     // then, so the actual setOnPreferredWidthChanged() call
     // lives there — we just stash the panel pointer).
     Access::pendingMsPanelWidthHook(panel) = msPanel;
+    attachModMatrix(out, a, inst, instruments::Multisampler::kLfoShape);
     return out;
 }
 
@@ -882,6 +923,7 @@ constexpr InstrumentRow kInstrumentRows[] = {
     {"Drum Rack",         buildDrumRack},
     {"Instrument Rack",   buildInstrumentRack},
     {"Multisampler",      buildMultisampler},
+    {"Karplus-Strong",    buildKarplusStrong},
 };
 
 struct AudioFxRow { const char* id; AudioFxDisplayBuilder build; };

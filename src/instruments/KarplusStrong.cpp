@@ -28,6 +28,8 @@ void KarplusStrong::reset() {
     }
     m_voiceCounter = 0;
     m_noiseRng = 54321;
+    m_modLfo.reset();
+    m_modWheel = 0.0f;
 }
 
 void KarplusStrong::process(float* buffer, int numFrames, int numChannels,
@@ -39,6 +41,9 @@ void KarplusStrong::process(float* buffer, int numFrames, int numChannels,
             noteOn(msg.note, msg.velocity, msg.channel);
         else if (msg.isNoteOff())
             noteOff(msg.note, msg.channel);
+        else if (msg.isCC() && msg.ccNumber == 1) {
+            m_modWheel = static_cast<float>(midi::Convert::cc32to7(msg.value)) / 127.0f;
+        }
         else if (msg.isCC() && msg.ccNumber == 123) {
             for (auto& v : m_voices)
                 if (v.active) v.ampEnv.gate(false);
@@ -56,12 +61,45 @@ void KarplusStrong::process(float* buffer, int numFrames, int numChannels,
     // Allpass coefficient for string stretch (inharmonicity)
     float apCoeff = stretch * 0.5f;
 
-    // Damping: LP coefficient in feedback loop (higher = more damping)
-    float lpCoeff = 0.5f + damping * 0.45f;  // 0.5 to 0.95
+    const int modLfoShape = std::clamp(static_cast<int>(std::round(m_params[kLfoShape])), 0, 4);
+    const float modLfoRate = std::clamp(m_params[kLfoRate], 0.1f, 20.0f);
+    const float modLfoVal = (numFrames > 0)
+        ? m_modLfo.process(m_sampleRate / static_cast<double>(numFrames),
+                           modLfoRate,
+                           static_cast<ModLfoShape>(modLfoShape))
+        : 0.0f;
+    const std::array<ModSlot, 2> modSlots = {{
+        { static_cast<ModSource>(std::clamp(static_cast<int>(std::round(m_params[kMod1Src])), 0, 5)),
+          static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(m_params[kMod1Dst])), 0, 5)),
+          std::clamp(m_params[kMod1Amt], -1.0f, 1.0f) },
+        { static_cast<ModSource>(std::clamp(static_cast<int>(std::round(m_params[kMod2Src])), 0, 5)),
+          static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(m_params[kMod2Dst])), 0, 5)),
+          std::clamp(m_params[kMod2Amt], -1.0f, 1.0f) }
+    }};
 
     for (int vi = 0; vi < kMaxVoices; ++vi) {
         auto& v = m_voices[vi];
         if (!v.active) continue;
+
+        ModInputs modIn;
+        modIn.lfo      = modLfoVal;
+        modIn.velocity = v.velocity;
+        modIn.keytrack = (static_cast<float>(v.note) - 60.0f) / 60.0f;
+        modIn.modWheel = m_modWheel;
+        modIn.env      = v.ampEnv.level();
+        const ModOutputs mod = evalModMatrix(modSlots, modIn);
+
+        // Cutoff opens brightness (reduces damping); Resonance modulates body.
+        const float effDamping = std::clamp(damping - mod.cutoff, 0.0f, 1.0f);
+        const float lpCoeff    = 0.5f + effDamping * 0.45f;
+        const float effBody    = std::clamp(body + mod.resonance, 0.0f, 1.0f);
+        const float effDelayLenF = std::clamp(
+            v.delayLenF * std::pow(2.0f, -mod.pitchSemi / 12.0f),
+            2.0f, static_cast<float>(kMaxDelay - 2));
+        const float effAmpGain = std::clamp(1.0f + mod.amp, 0.0f, 2.0f);
+        const float pan        = std::clamp(mod.pan, -1.0f, 1.0f);
+        const float panL       = std::sqrt(0.5f * (1.0f - pan));
+        const float panR       = std::sqrt(0.5f * (1.0f + pan));
 
         for (int i = 0; i < numFrames; ++i) {
             // Excitation: inject into delay line during attack phase
@@ -76,7 +114,7 @@ void KarplusStrong::process(float* buffer, int numFrames, int numChannels,
             // the buffer itself (very low pitches, bend extremes) — a
             // single `+= kMaxDelay` correction did not, letting a negative
             // index reach the delay line below.
-            float readPosF = static_cast<float>(v.writePos) - v.delayLenF;
+            float readPosF = static_cast<float>(v.writePos) - effDelayLenF;
             if (std::isfinite(readPosF))
                 readPosF = std::fmod(readPosF, static_cast<float>(kMaxDelay));
             else
@@ -103,17 +141,20 @@ void KarplusStrong::process(float* buffer, int numFrames, int numChannels,
 
             // Apply amplitude envelope
             float env = v.ampEnv.process();
-            float sample = delayed * env * volume;
+            float sample = delayed * env * volume * effAmpGain;
 
             // Body resonance (bandpass filter)
-            if (body > 0.01f) {
+            if (effBody > 0.01f) {
                 float bodyOut = v.bodyL.process(sample);
-                sample = sample * (1.0f - body) + bodyOut * body;
+                sample = sample * (1.0f - effBody) + bodyOut * effBody;
             }
 
-            buffer[i * numChannels + 0] += sample;
-            if (numChannels > 1)
-                buffer[i * numChannels + 1] += sample;
+            if (numChannels > 1) {
+                buffer[i * numChannels + 0] += sample * panL * 1.41421356f;
+                buffer[i * numChannels + 1] += sample * panR * 1.41421356f;
+            } else {
+                buffer[i * numChannels + 0] += sample;
+            }
         }
 
         if (v.ampEnv.isIdle())

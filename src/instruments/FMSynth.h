@@ -2,6 +2,7 @@
 
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
+#include "instruments/ModMatrix.h"
 #include <algorithm>
 #include <cmath>
 
@@ -28,6 +29,9 @@ public:
         kOp3Level, kOp3Ratio, kOp3Attack, kOp3Release,
         kOp4Level, kOp4Ratio, kOp4Attack, kOp4Release,
         kVolume,
+        kLfoShape, kLfoRate,
+        kMod1Src, kMod1Dst, kMod1Amt,
+        kMod2Src, kMod2Dst, kMod2Amt,
         kNumParams
     };
 
@@ -66,6 +70,14 @@ public:
             {"Op4 Attack", 0.001f, 5, 0.01f,"s",false},
             {"Op4 Release", 0.001f, 5, 0.5f,"s",false},
             {"Volume",     0, 1, 0.5f,"",false, false, WidgetHint::DentedKnob},
+            {"LFO Shape",  0, 4, 0,"",false, false, WidgetHint::StepSelector, kModLfoShapeLabels, 5},
+            {"LFO Rate",   0.1f, 20.0f, 2.0f,"Hz",false},
+            {"Mod1 Src",   0, 5, 1,"",false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod1 Dst",   0, 5, 1,"",false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod1 Amt",  -1, 1, 0,"",false, false, WidgetHint::DentedKnob},
+            {"Mod2 Src",   0, 5, 2,"",false, false, WidgetHint::StepSelector, kModSourceLabels, 6},
+            {"Mod2 Dst",   0, 5, 1,"",false, false, WidgetHint::StepSelector, kModTargetLabels, 6},
+            {"Mod2 Amt",  -1, 1, 0,"",false, false, WidgetHint::DentedKnob},
         };
         return p[std::clamp(index, 0, kNumParams - 1)];
     }
@@ -74,6 +86,14 @@ public:
         if (index == kAlgorithm) return (float)m_algorithm;
         if (index == kFeedback)  return m_feedback;
         if (index == kVolume)    return m_volume;
+        if (index == kLfoShape)  return static_cast<float>(m_lfoShape);
+        if (index == kLfoRate)   return m_lfoRate;
+        if (index == kMod1Src)   return static_cast<float>(m_modSlots[0].source);
+        if (index == kMod1Dst)   return static_cast<float>(m_modSlots[0].target);
+        if (index == kMod1Amt)   return m_modSlots[0].amount;
+        if (index == kMod2Src)   return static_cast<float>(m_modSlots[1].source);
+        if (index == kMod2Dst)   return static_cast<float>(m_modSlots[1].target);
+        if (index == kMod2Amt)   return m_modSlots[1].amount;
         int opBase = index - kOp1Level;
         if (opBase >= 0 && opBase < kNumOps * 4) {
             int op = opBase / 4, field = opBase % 4;
@@ -91,6 +111,14 @@ public:
         if (index == kAlgorithm) { m_algorithm = std::clamp((int)value, 0, kNumAlgos - 1); return; }
         if (index == kFeedback)  { m_feedback = std::clamp(value, 0.0f, 1.0f); return; }
         if (index == kVolume)    { m_volume = std::clamp(value, 0.0f, 1.0f); return; }
+        if (index == kLfoShape)  { m_lfoShape = std::clamp(static_cast<int>(std::round(value)), 0, 4); return; }
+        if (index == kLfoRate)   { m_lfoRate = std::clamp(value, 0.1f, 20.0f); return; }
+        if (index == kMod1Src)   { m_modSlots[0].source = static_cast<ModSource>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); return; }
+        if (index == kMod1Dst)   { m_modSlots[0].target = static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); return; }
+        if (index == kMod1Amt)   { m_modSlots[0].amount = std::clamp(value, -1.0f, 1.0f); return; }
+        if (index == kMod2Src)   { m_modSlots[1].source = static_cast<ModSource>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); return; }
+        if (index == kMod2Dst)   { m_modSlots[1].target = static_cast<ModTarget>(std::clamp(static_cast<int>(std::round(value)), 0, 5)); return; }
+        if (index == kMod2Amt)   { m_modSlots[1].amount = std::clamp(value, -1.0f, 1.0f); return; }
         int opBase = index - kOp1Level;
         if (opBase >= 0 && opBase < kNumOps * 4) {
             int op = opBase / 4, field = opBase % 4;
@@ -155,6 +183,12 @@ private:
     float m_opAttack[kNumOps]  = {0.01f, 0.01f, 0.01f, 0.01f};
     float m_opRelease[kNumOps] = {0.3f, 0.3f, 0.5f, 0.5f};
     float m_volume = 0.5f;
+
+    float m_modWheel = 0.0f;
+    ModLfo m_modLfo;
+    int m_lfoShape = 0;
+    float m_lfoRate = 2.0f;
+    std::array<ModSlot, 2> m_modSlots{};
 };
 
 } // namespace instruments

@@ -36,10 +36,8 @@ public:
     }
 
     void reset() {
-        for (auto& m : modes_) {
-            m.z1 = 0.0f;
-            m.z2 = 0.0f;
-        }
+        z1_.fill(0.0f);
+        z2_.fill(0.0f);
         for (size_t c = 0; c < kFdnChannels; ++c) {
             std::fill(fdnBuf_[c].begin(), fdnBuf_[c].end(), 0.0f);
             fdnWrite_[c] = 0;
@@ -47,6 +45,7 @@ public:
         }
         lidLpL_ = 0.0f;
         lidLpR_ = 0.0f;
+        tailEnergy_ = 0.0f;
     }
 
     void updateProfile(PianoModel model,
@@ -106,15 +105,14 @@ public:
             const double alpha = std::sin(w0) / (2.0 * q);
             const double a0 = 1.0 + alpha;
 
-            auto& m = modes_[i];
-            m.b0 = static_cast<float>((alpha / a0) * gain);
-            m.b2 = -m.b0;
-            m.a1 = static_cast<float>((-2.0 * std::cos(w0)) / a0);
-            m.a2 = static_cast<float>((1.0 - alpha) / a0);
+            b0_[i] = static_cast<float>((alpha / a0) * gain);
+            b2_[i] = -b0_[i];
+            a1_[i] = static_cast<float>((-2.0 * std::cos(w0)) / a0);
+            a2_[i] = static_cast<float>((1.0 - alpha) / a0);
 
             const float pan = 0.5f + 0.30f * std::sin(static_cast<float>(i) * 1.45f);
-            m.panL = pan;
-            m.panR = 1.0f - pan;
+            panL_[i] = pan;
+            panR_[i] = 1.0f - pan;
         }
 
         // 8-channel prime acoustic delay lengths scaled by sqrt(pianoScale)
@@ -147,97 +145,151 @@ public:
         lidLpAlpha_ = std::clamp(dt / (rc + dt), 0.05f, 0.92f);
     }
 
-    void processSample(float inL, float inR, const GlobalParams& params, float& outL, float& outR) {
+    void processBlock(const float* inL,
+                      const float* inR,
+                      const GlobalParams& params,
+                      float* outL,
+                      float* outR,
+                      int numSamples) {
+        if (numSamples <= 0) return;
+
+        // Update coefficients at most once per block
         updateProfile(params.model, params.lidPosition, params.pianoScale, params.boardMaterial);
 
-        const float bodyMix = std::clamp(params.bodyResonance, 0.0f, 1.0f);
+        float maxIn = 0.0f;
+        for (int s = 0; s < numSamples; ++s) {
+            const float a = std::max(std::abs(inL[s]), std::abs(inR[s]));
+            if (a > maxIn) maxIn = a;
+        }
 
-        lidLpL_ += lidLpAlpha_ * (inL - lidLpL_);
-        lidLpR_ += lidLpAlpha_ * (inR - lidLpR_);
-
-        if (bodyMix <= 0.001f) {
-            outL = lidLpL_;
-            outR = lidLpR_;
+        // Auto-sleep when both input and enclosure tail are silent
+        if (maxIn < 1.0e-7f && tailEnergy_ < 1.0e-7f) {
+            std::fill(outL, outL + numSamples, 0.0f);
+            std::fill(outR, outR + numSamples, 0.0f);
             return;
         }
 
-        // 1. 32-mode dense spruce soundboard plate
-        const float monoIn = 0.5f * (inL + inR);
-        float modalL = 0.0f;
-        float modalR = 0.0f;
-
-        for (auto& m : modes_) {
-            const float y = m.b0 * monoIn + m.z1;
-            m.z1 = m.z2 - m.a1 * y;
-            m.z2 = m.b2 * monoIn - m.a2 * y;
-            modalL += y * m.panL;
-            modalR += y * m.panR;
-        }
-
-        // 2. 8-channel orthogonal Hadamard FDN (fast 3-stage butterfly, scale 1/sqrt(8) = 0.353553)
-        std::array<float, kFdnChannels> d{};
-        for (size_t c = 0; c < kFdnChannels; ++c) {
-            const size_t readIdx = (fdnWrite_[c] - fdnDelay_[c]) & fdnMask_;
-            const float raw = fdnBuf_[c][readIdx];
-            fdnLp_[c] += fdnDampCoeff_ * (raw - fdnLp_[c]);
-            d[c] = fdnLp_[c] * fdnFeedback_;
-        }
-
-        // Stage 1
-        float a0 = d[0] + d[1], a1 = d[0] - d[1];
-        float a2 = d[2] + d[3], a3 = d[2] - d[3];
-        float a4 = d[4] + d[5], a5 = d[4] - d[5];
-        float a6 = d[6] + d[7], a7 = d[6] - d[7];
-        // Stage 2
-        float b0 = a0 + a2, b1 = a1 + a3, b2 = a0 - a2, b3 = a1 - a3;
-        float b4 = a4 + a6, b5 = a5 + a7, b6 = a4 - a6, b7 = a5 - a7;
-        // Stage 3 (normalize by 1/sqrt(8))
-        constexpr float kInvSqrt8 = 0.35355339f;
-        const std::array<float, kFdnChannels> h = {
-            (b0 + b4) * kInvSqrt8, (b1 + b5) * kInvSqrt8,
-            (b2 + b6) * kInvSqrt8, (b3 + b7) * kInvSqrt8,
-            (b0 - b4) * kInvSqrt8, (b1 - b5) * kInvSqrt8,
-            (b2 - b6) * kInvSqrt8, (b3 - b7) * kInvSqrt8
-        };
-
-        const float encInL = inL * 0.40f + modalL * 0.60f;
-        const float encInR = inR * 0.40f + modalR * 0.60f;
-
-        const std::array<float, kFdnChannels> inject = {
-            encInL, encInR, encInL * 0.8f, encInR * 0.8f,
-            (encInL - encInR) * 0.6f, (encInR - encInL) * 0.6f,
-            (encInL + encInR) * 0.5f, (encInL + encInR) * 0.5f
-        };
-
-        for (size_t c = 0; c < kFdnChannels; ++c) {
-            float v = h[c] + inject[c] * 0.45f;
-            if (std::abs(v) < 1.0e-18f) {
-                v = 0.0f;
+        const float bodyMix = std::clamp(params.bodyResonance, 0.0f, 1.0f);
+        if (bodyMix <= 0.001f) {
+            float maxOut = 0.0f;
+            for (int s = 0; s < numSamples; ++s) {
+                lidLpL_ += lidLpAlpha_ * (inL[s] - lidLpL_);
+                lidLpR_ += lidLpAlpha_ * (inR[s] - lidLpR_);
+                outL[s] = lidLpL_;
+                outR[s] = lidLpR_;
+                const float a = std::max(std::abs(lidLpL_), std::abs(lidLpR_));
+                if (a > maxOut) maxOut = a;
             }
-            fdnBuf_[c][fdnWrite_[c]] = v;
-            fdnWrite_[c] = (fdnWrite_[c] + 1) & fdnMask_;
+            tailEnergy_ = std::max(maxOut, tailEnergy_ * 0.90f);
+            return;
         }
-
-        const float fdnL = 0.28f * (d[0] + d[2] + d[4] + d[6]);
-        const float fdnR = 0.28f * (d[1] + d[3] + d[5] + d[7]);
 
         const float dryGain  = 1.0f - 0.32f * bodyMix;
         const float wetModal = 0.68f * bodyMix;
         const float wetFdn   = 0.52f * bodyMix;
 
-        outL = lidLpL_ * dryGain + modalL * wetModal + fdnL * wetFdn;
-        outR = lidLpR_ * dryGain + modalR * wetModal + fdnR * wetFdn;
+        const float* b0 = b0_.data();
+        const float* b2 = b2_.data();
+        const float* a1 = a1_.data();
+        const float* a2 = a2_.data();
+        float* z1 = z1_.data();
+        float* z2 = z2_.data();
+        const float* panL = panL_.data();
+        const float* panR = panR_.data();
+
+        float maxOut = 0.0f;
+        for (int s = 0; s < numSamples; ++s) {
+            const float xL = inL[s];
+            const float xR = inR[s];
+
+            lidLpL_ += lidLpAlpha_ * (xL - lidLpL_);
+            lidLpR_ += lidLpAlpha_ * (xR - lidLpR_);
+
+            // 1. 32-mode SoA soundboard plate (auto-vectorizable across modes)
+            const float monoIn = 0.5f * (xL + xR);
+            float modalL = 0.0f;
+            float modalR = 0.0f;
+            for (size_t i = 0; i < kNumModes; ++i) {
+                const float y = b0[i] * monoIn + z1[i];
+                z1[i] = z2[i] - a1[i] * y;
+                z2[i] = b2[i] * monoIn - a2[i] * y;
+                modalL += y * panL[i];
+                modalR += y * panR[i];
+            }
+
+            // 2. 8-channel orthogonal Hadamard FDN
+            float d[kFdnChannels];
+            for (size_t c = 0; c < kFdnChannels; ++c) {
+                const size_t readIdx = (fdnWrite_[c] - fdnDelay_[c]) & fdnMask_;
+                const float raw = fdnBuf_[c][readIdx];
+                fdnLp_[c] += fdnDampCoeff_ * (raw - fdnLp_[c]);
+                d[c] = fdnLp_[c] * fdnFeedback_;
+            }
+
+            const float a0_ = d[0] + d[1], a1_ = d[0] - d[1];
+            const float a2_ = d[2] + d[3], a3_ = d[2] - d[3];
+            const float a4_ = d[4] + d[5], a5_ = d[4] - d[5];
+            const float a6_ = d[6] + d[7], a7_ = d[6] - d[7];
+
+            const float b0_ = a0_ + a2_, b1_ = a1_ + a3_, b2_ = a0_ - a2_, b3_ = a1_ - a3_;
+            const float b4_ = a4_ + a6_, b5_ = a5_ + a7_, b6_ = a4_ - a6_, b7_ = a5_ - a7_;
+
+            constexpr float kInvSqrt8 = 0.35355339f;
+            const float h[kFdnChannels] = {
+                (b0_ + b4_) * kInvSqrt8, (b1_ + b5_) * kInvSqrt8,
+                (b2_ + b6_) * kInvSqrt8, (b3_ + b7_) * kInvSqrt8,
+                (b0_ - b4_) * kInvSqrt8, (b1_ - b5_) * kInvSqrt8,
+                (b2_ - b6_) * kInvSqrt8, (b3_ - b7_) * kInvSqrt8
+            };
+
+            const float encInL = xL * 0.40f + modalL * 0.60f;
+            const float encInR = xR * 0.40f + modalR * 0.60f;
+
+            const float inject[kFdnChannels] = {
+                encInL, encInR, encInL * 0.8f, encInR * 0.8f,
+                (encInL - encInR) * 0.6f, (encInR - encInL) * 0.6f,
+                (encInL + encInR) * 0.5f, (encInL + encInR) * 0.5f
+            };
+
+            for (size_t c = 0; c < kFdnChannels; ++c) {
+                float v = h[c] + inject[c] * 0.45f;
+                if (std::abs(v) < 1.0e-18f) {
+                    v = 0.0f;
+                }
+                fdnBuf_[c][fdnWrite_[c]] = v;
+                fdnWrite_[c] = (fdnWrite_[c] + 1) & fdnMask_;
+            }
+
+            const float fdnL = 0.28f * (d[0] + d[2] + d[4] + d[6]);
+            const float fdnR = 0.28f * (d[1] + d[3] + d[5] + d[7]);
+
+            const float yL = lidLpL_ * dryGain + modalL * wetModal + fdnL * wetFdn;
+            const float yR = lidLpR_ * dryGain + modalR * wetModal + fdnR * wetFdn;
+            outL[s] = yL;
+            outR[s] = yR;
+
+            const float a = std::max(std::abs(yL), std::abs(yR));
+            if (a > maxOut) maxOut = a;
+        }
+
+        tailEnergy_ = std::max(maxOut, std::max(maxIn, tailEnergy_ * 0.92f));
+    }
+
+    void processSample(float inL, float inR, const GlobalParams& params, float& outL, float& outR) {
+        processBlock(&inL, &inR, params, &outL, &outR, 1);
     }
 
 private:
-    struct ModeBiquad {
-        float b0 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-        float z1 = 0.0f, z2 = 0.0f;
-        float panL = 0.5f, panR = 0.5f;
-    };
-
     double sampleRate_ = 48000.0;
-    std::array<ModeBiquad, kNumModes> modes_{};
+    // Aligned Structure-of-Arrays (SoA) modal biquads for SIMD vectorization
+    alignas(32) std::array<float, kNumModes> b0_{};
+    alignas(32) std::array<float, kNumModes> b2_{};
+    alignas(32) std::array<float, kNumModes> a1_{};
+    alignas(32) std::array<float, kNumModes> a2_{};
+    alignas(32) std::array<float, kNumModes> z1_{};
+    alignas(32) std::array<float, kNumModes> z2_{};
+    alignas(32) std::array<float, kNumModes> panL_{};
+    alignas(32) std::array<float, kNumModes> panR_{};
 
     std::array<std::vector<float>, kFdnChannels> fdnBuf_{};
     size_t fdnMask_ = 0;
@@ -248,6 +300,7 @@ private:
     float fdnFeedback_ = 0.68f;
     float fdnDampCoeff_ = 0.4f;
     float lidLpAlpha_ = 0.8f;
+    float tailEnergy_ = 0.0f;
     float lidLpL_ = 0.0f;
     float lidLpR_ = 0.0f;
 
