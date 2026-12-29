@@ -213,7 +213,11 @@ void App::handleKeyEvent(const SDL_Event& event) {
                 else if (m_liveCode.isActive()) m_liveCode.stop();
                 else m_liveCode.runScript();
                 break;
-            case SDLK_C: { // Copy clip
+            case SDLK_C: { // Copy clip (Ctrl+C) or Capture MIDI (Ctrl+Shift+C)
+                if (shift) {
+                    triggerCaptureMidi();
+                    break;
+                }
                 // Arrangement view: copy the selected arrangement clip
                 if (m_project.viewMode() == ViewMode::Arrangement) {
                     int ct = m_arrangementPanel->selectedClipTrack();
@@ -507,6 +511,13 @@ void App::handleKeyEvent(const SDL_Event& event) {
         }
     }
 
+    // Capture MIDI dialog quick number-key shortcuts (1/2/3 select BPM card)
+    if (m_captureMidiDialog.isOpen()) {
+        if (event.key.key == SDLK_1) { m_captureMidiDialog.selectCandidate(0); return; }
+        if (event.key.key == SDLK_2) { m_captureMidiDialog.selectCandidate(1); return; }
+        if (event.key.key == SDLK_3) { m_captureMidiDialog.selectCandidate(2); return; }
+    }
+
     // Virtual keyboard (intercepts musical keys before shortcuts).
     // Skip when ANY text-input gesture is active so the number-row
     // keys (2/3/5/6/7/9/0 — all bound to black-key notes here) reach
@@ -523,11 +534,22 @@ void App::handleKeyEvent(const SDL_Event& event) {
             m_browserPanel->hasEditingKnob() ||
             m_transportPanel->isEditing() ||
             m_textInputDialog.isOpen() ||
+            m_captureMidiDialog.isOpen() ||
             m_liveConsole.wantsKeys();
         if (!textInputActive) {
             if (m_virtualKeyboard.onKeyDown(event.key.key))
                 return;
         }
+    }
+
+    // Browser panel keyboard navigation (e.g. Models tab Up/Down/PageUp/PageDown/Home/End/Enter)
+    if (m_browserPanel->isVisible() && m_browserPanel->isPanelFocused()) {
+        ui::fw2::KeyEvent ke{};
+        ke.key         = sdlKeyToFw2(event.key.key);
+        ke.modifiers   = sdlModsToFw2(event.key.mod);
+        ke.isRepeat    = event.key.repeat;
+        ke.timestampMs = SDL_GetTicks();
+        if (m_browserPanel->dispatchKeyDown(ke)) return;
     }
 
     // Detail panel arrow key navigation
@@ -638,7 +660,16 @@ void App::handleKeyEvent(const SDL_Event& event) {
             break;
 
         case SDLK_M:
-            if (!shift) m_showMixer = !m_showMixer;
+            if (!shift && !ctrl) {
+                m_showMixer = !m_showMixer;
+                if (m_contentGrid) m_contentGrid->setMixerCollapsed(!m_showMixer);
+            }
+            break;
+
+        case SDLK_B:
+            if (!shift && !ctrl && m_contentGrid) {
+                m_contentGrid->setBrowserCollapsed(!m_contentGrid->isBrowserCollapsed());
+            }
             break;
 
         case SDLK_D:
@@ -1288,13 +1319,19 @@ void App::processEvents() {
                 if (hadBrowserKnob && !m_browserPanel->hasEditingKnob()) {
                     m_browserPanel->cancelEditingKnobs();
                 }
-                // Set / clear detail-panel focus ring based on whether
-                // the click landed inside the panel.
+                // Set / clear detail-panel and browser-panel focus based on whether
+                // the click landed inside each panel.
                 if (m_detailPanel->isVisible()) {
                     auto& db = m_detailPanel->bounds();
                     bool inDetail = mx >= db.x && mx < db.x + db.w &&
                                     my >= db.y && my < db.y + db.h;
                     m_detailPanel->setFocused(inDetail);
+                }
+                if (m_browserPanel->isVisible()) {
+                    auto& bb = m_browserPanel->bounds();
+                    bool inBrowser = mx >= bb.x && mx < bb.x + bb.w &&
+                                     my >= bb.y && my < bb.y + bb.h;
+                    m_browserPanel->setPanelFocused(inBrowser);
                 }
                 if (wasTransportEd && !m_transportPanel->isEditing()) {
                     SDL_StopTextInput(m_mainWindow.getHandle());

@@ -1927,24 +1927,85 @@ static void paintContentGrid(Widget& w, UIContext& ctx) {
     auto& cg = static_cast<ContentGrid&>(w);
     const auto& d  = cg.paintData();
     const auto& p  = theme().palette;
+    auto& r = *ctx.renderer;
 
-    const bool anyH = d.hoverH || d.dragH;
-    const bool anyV = d.hoverV || d.dragV;
+    auto divColor = [&](bool dragging, bool hovered) -> Color {
+        if (dragging) return p.accent;
+        if (hovered)  return Color(p.accent.r, p.accent.g, p.accent.b, 150);
+        return p.borderSubtle;
+    };
 
-    Color hCol = d.dragH ? p.accent
-               : d.hoverH ? Color{80, 80, 90, 255}
-               : Color{55, 55, 60, 255};
-    Color vCol = d.dragV ? p.accent
-               : d.hoverV ? Color{80, 80, 90, 255}
-               : Color{55, 55, 60, 255};
+    // 1. Horizontal divider (when Mixer row is expanded)
+    if (!d.mixerCollapsed) {
+        const Color hCol = divColor(d.dragH, d.hoverH);
+        r.drawRect(d.bx, d.hDivY, d.bw, d.divSize, hCol);
+        if (d.hoverH || d.dragH) {
+            const float gripW = 36.0f;
+            r.drawRoundedRectAA(d.bx + (d.bw - gripW) * 0.5f, d.hDivY + 0.5f,
+                                gripW, d.divSize - 1.0f, 1.5f, p.accent);
+        }
+    }
 
-    // Horizontal divider (full width)
-    ctx.renderer->drawRect(d.bx, d.hDivY, d.bw, d.divSize, hCol);
-    // Vertical divider (full height)
-    ctx.renderer->drawRect(d.vDivX, d.by, d.divSize, d.bh, vCol);
-    // Intersection highlight when either is active
-    if (anyH || anyV)
-        ctx.renderer->drawRect(d.vDivX, d.hDivY, d.divSize, d.divSize, p.accent);
+    // 2. Top-row vertical divider (when Browser is expanded)
+    if (!d.browserCollapsed && d.topH > 0.0f) {
+        const Color vCol = divColor(d.dragVTop, d.hoverVTop);
+        r.drawRect(d.vTopDivX, d.by, d.divSize, d.topH, vCol);
+        if (d.hoverVTop || d.dragVTop) {
+            const float gripH = 36.0f;
+            r.drawRoundedRectAA(d.vTopDivX + 0.5f, d.by + (d.topH - gripH) * 0.5f,
+                                d.divSize - 1.0f, gripH, 1.5f, p.accent);
+        }
+    }
+
+    // 3. Bottom-row vertical divider (when Mixer row is expanded)
+    if (!d.mixerCollapsed) {
+        const float botY = d.hDivY + d.divSize;
+        const float botH = std::max(0.0f, (d.by + d.bh) - botY);
+        if (botH > 0.0f) {
+            const Color vCol = divColor(d.dragVBot, d.hoverVBot);
+            r.drawRect(d.vBotDivX, botY, d.divSize, botH, vCol);
+            if (d.hoverVBot || d.dragVBot) {
+                const float gripH = std::min(32.0f, botH * 0.5f);
+                r.drawRoundedRectAA(d.vBotDivX + 0.5f, botY + (botH - gripH) * 0.5f,
+                                    d.divSize - 1.0f, gripH, 1.5f, p.accent);
+            }
+        }
+    }
+
+    // 4. Collapsed Browser restore strip (right edge of top row)
+    if (d.browserCollapsed && d.browserRestoreRect.w > 0.0f && d.browserRestoreRect.h > 0.0f) {
+        const Rect& rr = d.browserRestoreRect;
+        const Color bg = d.hoverBrowserRestore ? p.controlHover : p.controlBg;
+        const Color fg = d.hoverBrowserRestore ? p.accent : p.textSecondary;
+        r.drawRect(rr.x, rr.y, rr.w, rr.h, bg);
+        r.drawRect(rr.x, rr.y, 1.0f, rr.h, p.borderSubtle);
+        if (ctx.textMetrics) {
+            const float fs = theme().metrics.fontSizeSmall;
+            const float tw = ctx.textMetrics->textWidth("<", fs);
+            const float lh = ctx.textMetrics->lineHeight(fs);
+            ctx.textMetrics->drawText(r, "<",
+                rr.x + (rr.w - tw) * 0.5f,
+                rr.y + (rr.h - lh) * 0.5f - lh * 0.14f, fs, fg);
+        }
+    }
+
+    // 5. Collapsed Mixer restore bar (bottom edge)
+    if (d.mixerCollapsed && d.mixerRestoreRect.w > 0.0f && d.mixerRestoreRect.h > 0.0f) {
+        const Rect& rr = d.mixerRestoreRect;
+        const Color bg = d.hoverMixerRestore ? p.controlHover : p.controlBg;
+        const Color fg = d.hoverMixerRestore ? p.accent : p.textSecondary;
+        r.drawRect(rr.x, rr.y, rr.w, rr.h, bg);
+        r.drawRect(rr.x, rr.y, rr.w, 1.0f, p.borderSubtle);
+        if (ctx.textMetrics) {
+            const float fs = theme().metrics.fontSizeSmall * 0.9f;
+            const char* lbl = "^ Mixer";
+            const float tw = ctx.textMetrics->textWidth(lbl, fs);
+            const float lh = ctx.textMetrics->lineHeight(fs);
+            ctx.textMetrics->drawText(r, lbl,
+                rr.x + (rr.w - tw) * 0.5f,
+                rr.y + (rr.h - lh) * 0.5f - lh * 0.14f, fs, fg);
+        }
+    }
 }
 
 // ─── Registration ──────────────────────────────────────────────────

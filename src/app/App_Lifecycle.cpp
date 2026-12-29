@@ -231,6 +231,7 @@ bool App::init() {
     // ▸ARR transport button — arms/disarms session→arrangement capture
     // (and on disarm pops the "Bounce N captured clips?" confirm).
     m_transportPanel->setOnArrRecPressed([this]() { toggleArrangementRecord(); });
+    m_transportPanel->setOnCaptureMidi([this]() { triggerCaptureMidi(); });
     m_transportPanel->setGlobalAutoArmed(m_project.globalAutoRecord());
     m_audioEngine.sendCommand(audio::SetGlobalAutoRecordMsg{
         m_project.globalAutoRecord()});
@@ -931,16 +932,22 @@ bool App::init() {
         m_audioEngine.sendCommand(cmd);
     });
 
-    // Wire MIDI monitor to browser panel
+    // Wire MIDI monitor to browser panel and Virtual Keyboard
+    m_virtualKeyboard.setMonitorBuffer(&m_midiMonitor);
     m_browserPanel->setMidiMonitor(&m_midiMonitor);
+    m_browserPanel->setOnVirtualKeyboardMonitorToggle([this](bool enabled) {
+        m_virtualKeyboard.setMonitorCapture(enabled);
+    });
     m_browserPanel->setPortNameFn([this](int idx) -> std::string {
+        if (idx == midi::kVirtualKeyboardPort)
+            return "Virtual Keyboard";
         if (idx >= 0 && idx < m_midiEngine.availableInputCount())
             return m_midiEngine.availableInputName(idx);
         // Controller-claimed ports are forwarded to the monitor with
         // portIdxBase >= 100 (set in setMonitorBuffer above). Surface
         // them with the connected script's name, so the panel column
         // reads e.g. "Ableton Move" instead of a bare "100".
-        if (idx >= 100 && m_controllerManager.isConnected())
+        if (idx >= midi::kControllerPortBase && m_controllerManager.isConnected())
             return m_controllerManager.connectedName();
         return std::to_string(idx);
     });
@@ -1061,6 +1068,10 @@ bool App::init() {
         m_browserPanel->modelsTab().setThumbnailLookup(
             [this](const std::string& p) -> unsigned {
                 return m_visualEngine.cachedModelThumbnail(p);
+            });
+        m_browserPanel->modelsTab().setPreviewTextureLookup(
+            [this](const std::string& p) -> unsigned {
+                return m_visualEngine.cachedModelPreviewTexture(p);
             });
     }
 
@@ -2046,6 +2057,18 @@ void App::run() {
 }
 
 void App::shutdown() {
+    if (m_contentGrid) {
+        m_settings.panelHRatio      = m_contentGrid->hDividerRatio();
+        m_settings.panelVTopRatio   = m_contentGrid->vTopDividerRatio();
+        m_settings.panelVBotRatio   = m_contentGrid->vBotDividerRatio();
+        m_settings.browserCollapsed = m_contentGrid->isBrowserCollapsed();
+        m_settings.mixerCollapsed   = m_contentGrid->isMixerCollapsed();
+    }
+    if (m_detailPanel) {
+        m_settings.detailPanelHeight = m_detailPanel->panelHeight();
+    }
+    util::AppSettings::save(m_settings);
+
     m_rtpMidiReceiver.stop();
     // Stop live code + controller scripts
     m_liveCode.shutdown();
@@ -2080,5 +2103,155 @@ void App::shutdown() {
     LOG_INFO("App", "Y.A.W.N shutdown complete");
 }
 
+
+void App::triggerCaptureMidi(int explicitTrack, int explicitScene) {
+    // 1. Extract the most recent musical phrase after the configured idle gap.
+    const auto phrase = midi::MidiCapture::extractRecentPhrase(
+        m_midiMonitor, static_cast<double>(m_settings.captureMidiIdleGapSec));
+    if (phrase.empty()) {
+        m_toastManager.show("No recent MIDI notes to capture", 2.5f,
+                            ui::ToastManager::Severity::Info);
+        return;
+    }
+
+    // 2. Pick target MIDI track (explicit -> selected MIDI track -> first armed MIDI track -> first MIDI track).
+    int trackIdx = explicitTrack;
+    if (trackIdx < 0 || trackIdx >= m_project.numTracks() ||
+        m_project.track(trackIdx).type != Track::Type::Midi) {
+        if (m_selectedTrack >= 0 && m_selectedTrack < m_project.numTracks() &&
+            m_project.track(m_selectedTrack).type == Track::Type::Midi) {
+            trackIdx = m_selectedTrack;
+        } else {
+            trackIdx = -1;
+            for (int t = 0; t < m_project.numTracks(); ++t) {
+                if (m_project.track(t).type == Track::Type::Midi && m_project.track(t).armed) {
+                    trackIdx = t; break;
+                }
+            }
+            if (trackIdx < 0) {
+                for (int t = 0; t < m_project.numTracks(); ++t) {
+                    if (m_project.track(t).type == Track::Type::Midi) {
+                        trackIdx = t; break;
+                    }
+                }
+            }
+        }
+    }
+    if (trackIdx < 0) {
+        m_toastManager.show("Add a MIDI track to capture MIDI", 2.5f,
+                            ui::ToastManager::Severity::Warn);
+        return;
+    }
+
+    // 3. Pick target slot (explicit -> selected scene if empty -> first empty scene -> selected scene).
+    int sceneIdx = explicitScene;
+    if (sceneIdx < 0 || sceneIdx >= m_project.numScenes()) {
+        sceneIdx = std::clamp(m_selectedScene, 0, std::max(0, m_project.numScenes() - 1));
+        auto* selSlot = m_project.getSlot(trackIdx, sceneIdx);
+        if (selSlot && !selSlot->empty()) {
+            for (int s = 0; s < m_project.numScenes(); ++s) {
+                auto* candSlot = m_project.getSlot(trackIdx, s);
+                if (candSlot && candSlot->empty()) {
+                    sceneIdx = s;
+                    break;
+                }
+            }
+        }
+    }
+
+    const auto& tr = m_audioEngine.transport();
+    const double projectBpm = tr.bpm();
+    const int beatsPerBar   = std::max(1, tr.numerator());
+    const bool transportStopped = !tr.isPlaying();
+
+    auto candidates = midi::MidiCapture::detectTempoCandidates(phrase, projectBpm, beatsPerBar);
+
+    if (!m_settings.captureMidiShowDialog) {
+        // Ableton Move instant mode: commit best-match BPM immediately.
+        ui::fw2::FwCaptureMidiDialog::CommitResult res;
+        res.candidate     = candidates[0];
+        res.setProjectBpm = transportStopped;
+        res.quantizeDiv   = 0;
+        commitCapturedMidi(trackIdx, sceneIdx, phrase, res);
+        return;
+    }
+
+    std::string targetLabel = m_project.track(trackIdx).name +
+                              " · Slot " + std::to_string(sceneIdx + 1);
+    m_captureMidiDialog.open(
+        phrase, candidates, trackIdx, sceneIdx, std::move(targetLabel),
+        beatsPerBar, transportStopped,
+        [this, trackIdx, sceneIdx, phrase](const ui::fw2::FwCaptureMidiDialog::CommitResult& res) {
+            commitCapturedMidi(trackIdx, sceneIdx, phrase, res);
+        },
+        [this](int tIdx, uint8_t pitch, uint8_t vel7, bool noteOn) {
+            m_audioEngine.sendCommand(audio::SendMidiToTrackMsg{
+                tIdx,
+                static_cast<uint8_t>(noteOn ? midi::MidiMessage::Type::NoteOn
+                                            : midi::MidiMessage::Type::NoteOff),
+                0, pitch,
+                noteOn ? midi::Convert::vel7to16(vel7) : uint16_t{0},
+                0
+            });
+        });
+}
+
+void App::commitCapturedMidi(int trackIdx, int sceneIdx,
+                             const midi::MidiCapturePhrase& phrase,
+                             const ui::fw2::FwCaptureMidiDialog::CommitResult& res) {
+    auto* slot = m_project.getSlot(trackIdx, sceneIdx);
+    if (!slot) return;
+
+    const int beatsPerBar = std::max(1, m_audioEngine.transport().numerator());
+    auto newClip = midi::MidiCapture::buildClip(phrase, res.candidate, beatsPerBar, res.quantizeDiv);
+    if (!newClip) return;
+
+    const double oldBpm = m_audioEngine.transport().bpm();
+    const double newBpm = res.setProjectBpm ? res.candidate.bpm : oldBpm;
+    std::shared_ptr<midi::MidiClip> prevMidi =
+        slot->midiClip ? std::shared_ptr<midi::MidiClip>(slot->midiClip->clone().release()) : nullptr;
+    std::shared_ptr<midi::MidiClip> savedNew(newClip->clone().release());
+
+    m_audioEngine.sendCommand(audio::StopMidiClipMsg{trackIdx});
+    m_project.graveyardSlotClips(*slot);
+    slot->midiClip = std::move(newClip);
+    if (res.setProjectBpm) {
+        m_audioEngine.sendCommand(audio::TransportSetBPMMsg{newBpm});
+    }
+
+    m_lastCapturedMidiHead = phrase.newestHeadIdx;
+    m_selectedTrack = trackIdx;
+    m_selectedScene = sceneIdx;
+    m_sessionPanel->setSelectedTrack(trackIdx);
+    m_sessionPanel->setSelectedScene(sceneIdx);
+    m_pianoRoll->setClip(slot->midiClip.get(), trackIdx);
+    markDirty();
+
+    m_undoManager.push({"Capture MIDI",
+        [this, trackIdx, sceneIdx, prevMidi, oldBpm, setBpm = res.setProjectBpm] {
+            auto* s2 = m_project.getSlot(trackIdx, sceneIdx);
+            if (!s2) return;
+            m_audioEngine.sendCommand(audio::StopMidiClipMsg{trackIdx});
+            m_project.graveyardSlotClips(*s2);
+            if (prevMidi) s2->midiClip = prevMidi->clone();
+            if (setBpm) m_audioEngine.sendCommand(audio::TransportSetBPMMsg{oldBpm});
+            markDirty();
+        },
+        [this, trackIdx, sceneIdx, savedNew, newBpm, setBpm = res.setProjectBpm] {
+            auto* s2 = m_project.getSlot(trackIdx, sceneIdx);
+            if (!s2) return;
+            m_audioEngine.sendCommand(audio::StopMidiClipMsg{trackIdx});
+            m_project.graveyardSlotClips(*s2);
+            if (savedNew) s2->midiClip = savedNew->clone();
+            if (setBpm) m_audioEngine.sendCommand(audio::TransportSetBPMMsg{newBpm});
+            markDirty();
+        }, ""});
+
+    char msg[96];
+    std::snprintf(msg, sizeof(msg), "Captured %d notes @ %.1f BPM (%d %s)",
+                  savedNew->noteCount(), res.candidate.bpm, res.candidate.bars,
+                  res.candidate.bars == 1 ? "bar" : "bars");
+    m_toastManager.show(msg, 3.0f, ui::ToastManager::Severity::Info);
+}
 
 } // namespace yawn

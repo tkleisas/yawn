@@ -710,6 +710,18 @@ void App::showClipContextMenu(int trackIndex, int sceneIndex, float mx, float my
     bool hasClipboard = m_clipboard.type != ClipboardData::Type::None;
     const bool isVisualTrack =
         m_project.track(trackIndex).type == Track::Type::Visual;
+    const bool isMidiTrack =
+        m_project.track(trackIndex).type == Track::Type::Midi;
+
+    // MIDI track: offer retrospective Capture MIDI right into this slot.
+    if (isMidiTrack) {
+        const bool hasCapture = !midi::MidiCapture::extractRecentPhrase(
+            m_midiMonitor, m_settings.captureMidiIdleGapSec).empty();
+        items.push_back(itemEn("Capture MIDI Here", [this, trackIndex, sceneIndex]() {
+            triggerCaptureMidi(trackIndex, sceneIndex);
+        }, hasCapture));
+        items.push_back(separator());
+    }
 
     // Visual track: offer a shader picker at the top. Label flips between
     // "Load Shader…" (empty slot) and "Replace Shader…" (clip present).

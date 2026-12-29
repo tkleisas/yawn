@@ -100,6 +100,8 @@ private:
         int materialIndex = -1;
         m3d::Mat4 worldMatrix = m3d::identity();
         int skinIndex     = -1;   // -1 = static, else index into the model's skins
+        int nodeIndex     = -1;   // owning glTF node index
+        bool nodeAnimated = false; // multiply pose[nodeIndex].world per frame
     };
 
     struct GLMaterial {

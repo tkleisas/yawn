@@ -218,7 +218,9 @@ void growBounds(M3DBounds& b, float x, float y, float z) {
 void extractPrimitive(const tinygltf::Model& gm,
                        const tinygltf::Primitive& prim,
                        const Mat4& worldM,
+                       int nodeIdx,
                        int skinIndex,
+                       bool hasAnimations,
                        M3DBounds& bounds,
                        std::vector<M3DMesh>& outMeshes) {
     // We only render triangle lists. Points / lines / triangle-strips /
@@ -237,6 +239,7 @@ void extractPrimitive(const tinygltf::Model& gm,
     mesh.materialIndex = prim.material;
     mesh.worldMatrix   = worldM;
     mesh.skinIndex     = skinIndex;   // -1 if the owning node has no skin
+    mesh.nodeIndex     = nodeIdx;
     mesh.vertices.resize(posAcc.count);
 
     const tinygltf::Accessor* normAcc = nullptr;
@@ -278,7 +281,9 @@ void extractPrimitive(const tinygltf::Model& gm,
         if (!joinAcc || !wgtAcc) mesh.skinIndex = -1;
     }
 
-    const bool isSkinned = (mesh.skinIndex >= 0);
+    const bool isSkinned      = (mesh.skinIndex >= 0);
+    const bool isNodeAnimated = (!isSkinned && hasAnimations && nodeIdx >= 0);
+    mesh.nodeAnimated         = isNodeAnimated;
 
     for (size_t i = 0; i < posAcc.count; ++i) {
         float p[3], n[3] = { 0, 1, 0 }, t[2] = { 0, 0 };
@@ -287,12 +292,19 @@ void extractPrimitive(const tinygltf::Model& gm,
         if (uvAcc)   readVec2(gm, *uvAcc,   i, t);
 
         auto& vout = mesh.vertices[i];
-        if (isSkinned) {
-            // Skinned meshes keep their vertices in mesh-LOCAL space;
-            // the renderer's skinning pass will reapply the hierarchy
-            // each frame via the joint matrices.
+        if (isSkinned || isNodeAnimated) {
+            // Skinned and node-animated meshes keep vertices in mesh-LOCAL
+            // space; the renderer applies joint matrices or pose[node].world
+            // each frame. Bounds still use the rest-pose world transform.
             vout.px = p[0]; vout.py = p[1]; vout.pz = p[2];
             vout.nx = n[0]; vout.ny = n[1]; vout.nz = n[2];
+            if (isNodeAnimated) {
+                float wx, wy, wz;
+                transformPoint(worldM, p[0], p[1], p[2], wx, wy, wz);
+                growBounds(bounds, wx, wy, wz);
+            } else {
+                growBounds(bounds, vout.px, vout.py, vout.pz);
+            }
         } else {
             // Static meshes: bake the hierarchy into the vertices so
             // the renderer can treat the VBO as world-space (matches
@@ -304,6 +316,7 @@ void extractPrimitive(const tinygltf::Model& gm,
             float ln = std::sqrt(tx * tx + ty * ty + tz * tz);
             if (ln > 1e-6f) { vout.nx = tx/ln; vout.ny = ty/ln; vout.nz = tz/ln; }
             else            { vout.nx = 0; vout.ny = 1; vout.nz = 0; }
+            growBounds(bounds, vout.px, vout.py, vout.pz);
         }
         vout.u = t[0];
         vout.v = t[1];
@@ -312,8 +325,6 @@ void extractPrimitive(const tinygltf::Model& gm,
             readJoints4(gm,  *joinAcc, i, vout.joints);
             readWeights4(gm, *wgtAcc,  i, vout.weights);
         }
-
-        growBounds(bounds, vout.px, vout.py, vout.pz);
     }
 
     // Indices (or generate sequential ones if the primitive is non-indexed).
@@ -332,7 +343,7 @@ void extractPrimitive(const tinygltf::Model& gm,
 
     if (!normAcc) {
         generateFlatNormals(mesh.vertices, mesh.indices);
-        if (!isSkinned) {
+        if (!isSkinned && !isNodeAnimated) {
             // Static path: we already baked world-space, so normals
             // need the matching direction transform for consistency.
             for (auto& v : mesh.vertices) {
@@ -356,8 +367,9 @@ void walkNode(const tinygltf::Model& gm, int nodeIdx, const Mat4& parentM,
     if (n.mesh >= 0 && n.mesh < static_cast<int>(gm.meshes.size())) {
         const auto& m = gm.meshes[n.mesh];
         int skinIdx = n.skin; // -1 if the node has no skin
+        const bool hasAnims = !gm.animations.empty();
         for (const auto& prim : m.primitives) {
-            extractPrimitive(gm, prim, worldM, skinIdx, bounds, outMeshes);
+            extractPrimitive(gm, prim, worldM, nodeIdx, skinIdx, hasAnims, bounds, outMeshes);
         }
     }
     for (int child : n.children) walkNode(gm, child, worldM, bounds, outMeshes);

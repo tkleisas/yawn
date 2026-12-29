@@ -69,6 +69,18 @@ struct AppSettings {
     // dialog's start location so repeated shader loads don't reset to $HOME.
     std::string lastShaderDir;
 
+    // Workspace panel layout persistence (Tier 2 decoupled collapsible docks)
+    float panelHRatio       = 0.62f;
+    float panelVTopRatio    = 0.74f;
+    float panelVBotRatio    = 0.78f;
+    bool  browserCollapsed  = false;
+    bool  mixerCollapsed    = false;
+    float detailPanelHeight = 200.0f;
+
+    // Retrospective MIDI Capture (Ableton Move style)
+    bool  captureMidiShowDialog = true;
+    float captureMidiIdleGapSec = 4.0f;
+
     static std::filesystem::path settingsPath() {
 #ifdef _WIN32
         char appData[MAX_PATH];
@@ -117,6 +129,14 @@ struct AppSettings {
             s.linkStartStopSync = j.value("linkStartStopSync", false);
             s.lastShaderDir = j.value("lastShaderDir", std::string());
             s.masterOversample = j.value("masterOversample", true);
+            s.panelHRatio       = j.value("panelHRatio", 0.62f);
+            s.panelVTopRatio    = j.value("panelVTopRatio", 0.74f);
+            s.panelVBotRatio    = j.value("panelVBotRatio", 0.78f);
+            s.browserCollapsed  = j.value("browserCollapsed", false);
+            s.mixerCollapsed    = j.value("mixerCollapsed", false);
+            s.detailPanelHeight = j.value("detailPanelHeight", 200.0f);
+            s.captureMidiShowDialog = j.value("captureMidiShowDialog", true);
+            s.captureMidiIdleGapSec = j.value("captureMidiIdleGapSec", 4.0f);
         } catch (...) {
             LOG_WARN("App", "Failed to parse settings file");
         }
@@ -148,6 +168,14 @@ struct AppSettings {
             j["linkStartStopSync"] = s.linkStartStopSync;
             j["lastShaderDir"] = s.lastShaderDir;
             j["masterOversample"] = s.masterOversample;
+            j["panelHRatio"]       = s.panelHRatio;
+            j["panelVTopRatio"]    = s.panelVTopRatio;
+            j["panelVBotRatio"]    = s.panelVBotRatio;
+            j["browserCollapsed"]  = s.browserCollapsed;
+            j["mixerCollapsed"]    = s.mixerCollapsed;
+            j["detailPanelHeight"] = s.detailPanelHeight;
+            j["captureMidiShowDialog"] = s.captureMidiShowDialog;
+            j["captureMidiIdleGapSec"] = s.captureMidiIdleGapSec;
             std::ofstream out(path);
             if (out.is_open()) {
                 out << j.dump(2);

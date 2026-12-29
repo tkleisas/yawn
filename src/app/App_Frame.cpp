@@ -106,17 +106,23 @@ void App::update() {
         m_settingsDirtyAge = 0;
     }
 
-    // Generate model-library thumbnails for the Models browser tab at a
-    // safe point (frame start, no active 2D batch) — ensureModelThumbnail
-    // switches to the output GL context to render. Budget a couple per
-    // frame so the first reveal doesn't hitch with many models.
+    // Queue non-blocking, disk-cached thumbnails for visible rows only +
+    // drive the live interactive 3D preview while the Models tab is open.
     if (!vExport && m_browserPanel &&
         m_browserPanel->activeTab() == ui::fw2::BrowserPanel::Tab::Models) {
-        int budget = 2;
-        for (const auto& e : m_browserPanel->modelsTab().entries()) {
-            if (m_visualEngine.cachedModelThumbnail(e.path) != 0) continue;
-            m_visualEngine.ensureModelThumbnail(e.path);
-            if (--budget <= 0) break;
+        const auto& entries = m_browserPanel->modelsTab().entries();
+        int firstIdx = 0, lastIdx = 0;
+        m_browserPanel->modelsTab().visibleEntryRange(firstIdx, lastIdx);
+        for (int i = firstIdx; i < lastIdx; ++i) {
+            const auto& path = entries[static_cast<size_t>(i)].path;
+            if (m_visualEngine.cachedModelThumbnail(path) == 0)
+                m_visualEngine.requestModelThumbnail(path);
+        }
+        const std::string selModel = m_browserPanel->modelsTab().selectedModelPath();
+        if (!selModel.empty()) {
+            const auto pose = m_browserPanel->modelsTab().advancePreview();
+            m_visualEngine.requestModelPreview(
+                selModel, pose.yawDeg, pose.pitchDeg, pose.zoom, pose.animTime);
         }
     }
 
@@ -238,6 +244,11 @@ void App::update() {
     // when a capture is in progress, and resolves the test-note Note-Off
     // wall-clock timer regardless. Cheap when the dialog is idle.
     m_autoSampleDialog.tick();
+    m_captureMidiDialog.tickAudition();
+    if (m_transportPanel) {
+        m_transportPanel->setHasCapturedMidi(
+            midi::MidiCapture::hasNewNotesSince(m_midiMonitor, m_lastCapturedMidiHead));
+    }
 
     // Transport stop: whenever the stop-counter advances (even while
     // transport is already stopped), clear every visual layer so

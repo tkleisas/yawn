@@ -37,11 +37,13 @@
 #include "visual/gltf/M3DSceneScript.h"
 #endif
 
+#include <deque>
+#include <list>
 #include <memory>
-
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <filesystem>
 #include <chrono>
 
@@ -189,12 +191,23 @@ public:
     std::string layerAnimationName(int track, int index) const;
 
     // ── Model-library thumbnails (Models browser tab) ──
-    // ensureModelThumbnail renders `resolvedPath` once into a cached
-    // GL texture (in the output context; safe to call from a frame-start
-    // hook, NOT mid-2D-render). cachedModelThumbnail is a render-time
-    // lookup that returns the cached texture or 0 if not generated yet.
+    // requestModelThumbnail queues `resolvedPath` for non-blocking background
+    // generation (disk-cached PNGs load in <1 ms on subsequent launches).
+    // ensureModelThumbnail is the synchronous fallback; cachedModelThumbnail
+    // is a thread-safe render-time lookup (0 if not ready yet).
+    void   requestModelThumbnail(const std::string& resolvedPath);
     GLuint ensureModelThumbnail(const std::string& resolvedPath);
     GLuint cachedModelThumbnail(const std::string& resolvedPath) const;
+
+    // Live interactive 3D preview for the currently selected model in
+    // the Models browser tab. Non-blocking: queues the latest request for
+    // the visual render thread (returns immediately) and publishes the
+    // flushed GL texture tagged with its exact path so the UI never shows
+    // a stale/wrong model.
+    void   requestModelPreview(const std::string& resolvedPath,
+                               float yawDeg, float pitchDeg,
+                               float zoom, float animTime);
+    GLuint cachedModelPreviewTexture(const std::string& expectedPath) const;
 
     // Pick the clock driving iTime / animTime / video frame advance on
     // a layer. Session-grid clips default to wall-clock (iTime starts
@@ -333,6 +346,8 @@ private:
     bool setLayerModelImpl(int track, const std::string& path,
                            const std::vector<std::string>& extraResolved);
     GLuint ensureModelThumbnailImpl(const std::string& path);
+    void   processPendingModelThumbnail();
+    void   processPendingModelPreview();
     void clearLayerImpl(int track);
     bool setLayerAdditionalPassesImpl(int track,
            const std::vector<ChainPassSpec>& passes);
@@ -637,7 +652,36 @@ private:
     // output GL context (resources shared with the main UI context, so the
     // browser can draw these textures).
     std::unique_ptr<M3DRenderer>          m_thumbRenderer;
+    mutable std::mutex                    m_thumbMutex;
     std::unordered_map<std::string, GLuint> m_thumbCache;
+    std::deque<std::string>               m_thumbPending;
+    std::unordered_set<std::string>       m_thumbQueued;
+
+    struct CachedPreviewModel {
+        M3DModel model;
+        size_t   bytes = 0;
+        std::list<std::string>::iterator lruIt;
+    };
+    static constexpr size_t kPreviewCacheMaxModels = 6;
+    static constexpr size_t kPreviewCacheMaxBytes  = 64 * 1024 * 1024;
+    std::unique_ptr<M3DRenderer>          m_previewRenderer;
+    std::unordered_map<std::string, CachedPreviewModel> m_previewModelCache;
+    std::list<std::string>                m_previewLru;
+    size_t                                m_previewCacheBytes = 0;
+    std::string                           m_previewPath;
+
+    struct PreviewRequest {
+        std::string path;
+        float yawDeg   = 0.0f;
+        float pitchDeg = 12.0f;
+        float zoom     = 1.0f;
+        float animTime = 0.0f;
+        bool  dirty    = false;
+    };
+    mutable std::mutex                    m_previewMutex;
+    PreviewRequest                        m_previewReq;
+    std::string                           m_previewReadyPath;
+    GLuint                                m_previewReadyTex = 0;
     static constexpr int kThumbW = 160;
     static constexpr int kThumbH = 120;
 #endif

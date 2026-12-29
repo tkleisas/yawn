@@ -32,6 +32,7 @@
 #include "BrowserPresetsTab.h"
 #include "BrowserMidiLoopsTab.h"
 #include "BrowserModelsTab.h"
+#include "MidiMonitorLayout.h"
 #include <vector>
 #include <string>
 #include <cstdio>
@@ -103,6 +104,25 @@ public:
 
     // ── MIDI monitor ──
     void setMidiMonitor(midi::MidiMonitorBuffer* buf) { m_midiMonitor = buf; }
+    void setOnVirtualKeyboardMonitorToggle(std::function<void(bool)> cb) {
+        m_onVkbdMonitorToggle = std::move(cb);
+    }
+
+    // MIDI monitor test & inspection helpers
+    void setActiveTab(Tab t) { m_activeTab = t; }
+    void setPanelFocused(bool f) { m_panelFocused = f; }
+    bool isPanelFocused() const  { return m_panelFocused; }
+    bool midiShowClock() const    { return m_midiShowClock; }
+    bool midiShowSysEx() const    { return m_midiShowSysEx; }
+    bool midiShowRealtime() const { return m_midiShowRealtime; }
+    bool midiShowVkbd() const     { return m_midiShowVkbd; }
+    Rect midiClockToggleRect() const { return m_midiLayout.clockToggle; }
+    Rect midiSysExToggleRect() const { return m_midiLayout.sysexToggle; }
+    Rect midiRtToggleRect() const    { return m_midiLayout.rtToggle; }
+    Rect midiVkbdToggleRect() const  { return m_midiLayout.vkbdToggle; }
+    Rect midiPauseBtnRect() const    { return m_midiLayout.pauseBtn; }
+    Rect midiClearBtnRect() const    { return m_midiLayout.clearBtn; }
+    Rect midiAutoBtnRect() const     { return m_midiLayout.autoBtn; }
 
     // Port name lookup callback (set by App to resolve port index → name)
     using PortNameFn = std::function<std::string(int)>;
@@ -168,7 +188,10 @@ protected:
         return c.constrain({c.maxW, c.maxH});
     }
 
-    void onLayout(Rect, UIContext&) override {}
+    void onLayout(Rect b, UIContext& ctx) override {
+        Widget::onLayout(b, ctx);
+        m_midiLayout.compute(ctx.textMetrics, b.x, b.y + tabBarHeight(), b.w);
+    }
 
     bool onMouseDown(MouseEvent& e) override {
         float mx = e.x, my = e.y;
@@ -189,37 +212,42 @@ protected:
             return true;
         }
 
-        // MIDI tab: toolbar buttons + filter checkboxes
+        // MIDI tab: toolbar buttons + filter pills (using exact shared layout rects)
         if (m_activeTab == Tab::Midi && m_midiMonitor) {
-            float toolY = y + tabH + 2.0f;
-            float toolH = 18.0f;
-            float btnW = 42.0f;
-            float bx = x + w - btnW - 4.0f;
-            // Auto-scroll button
-            if (mx >= bx && mx < bx + btnW && my >= toolY && my < toolY + toolH) {
+            if (!m_midiLayout.valid) {
+                m_midiLayout.compute(nullptr, x, y + tabH, w);
+            }
+            if (MidiMonitorLayout::hit(m_midiLayout.autoBtn, mx, my)) {
                 m_midiAutoScroll = !m_midiAutoScroll;
                 return true;
             }
-            bx -= btnW + 4.0f;
-            // Clear button
-            if (mx >= bx && mx < bx + btnW && my >= toolY && my < toolY + toolH) {
+            if (MidiMonitorLayout::hit(m_midiLayout.clearBtn, mx, my)) {
                 m_midiMonitor->clear();
                 m_midiScrollOffset = 0;
                 m_midiAutoScroll = true;
                 return true;
             }
-            // Filter checkboxes row
-            float filterY = toolY + toolH + 2.0f;
-            float filterH = 14.0f;
-            float cbW = 52.0f;
-            if (my >= filterY && my < filterY + filterH) {
-                float fx = x + 4;
-                if (mx >= fx && mx < fx + cbW) { m_midiShowClock = !m_midiShowClock; return true; }
-                fx += cbW + 4;
-                if (mx >= fx && mx < fx + cbW) { m_midiShowSysEx = !m_midiShowSysEx; return true; }
-                fx += cbW + 4;
-                cbW = 62.0f;
-                if (mx >= fx && mx < fx + cbW) { m_midiShowRealtime = !m_midiShowRealtime; return true; }
+            if (MidiMonitorLayout::hit(m_midiLayout.pauseBtn, mx, my)) {
+                m_midiMonitor->setEnabled(!m_midiMonitor->enabled());
+                return true;
+            }
+            if (MidiMonitorLayout::hit(m_midiLayout.clockToggle, mx, my)) {
+                m_midiShowClock = !m_midiShowClock;
+                return true;
+            }
+            if (MidiMonitorLayout::hit(m_midiLayout.sysexToggle, mx, my)) {
+                m_midiShowSysEx = !m_midiShowSysEx;
+                return true;
+            }
+            if (MidiMonitorLayout::hit(m_midiLayout.rtToggle, mx, my)) {
+                m_midiShowRealtime = !m_midiShowRealtime;
+                return true;
+            }
+            if (MidiMonitorLayout::hit(m_midiLayout.vkbdToggle, mx, my)) {
+                m_midiShowVkbd = !m_midiShowVkbd;
+                if (m_onVkbdMonitorToggle)
+                    m_onVkbdMonitorToggle(m_midiShowVkbd);
+                return true;
             }
         }
 
@@ -360,8 +388,11 @@ protected:
         return false;
     }
 
-    bool onKeyDown(KeyEvent& /*e*/) override {
+    bool onKeyDown(KeyEvent& e) override {
         // v2 dropdowns consume keys via LayerStack before the panel.
+        if (m_activeTab == Tab::Models) {
+            return m_modelsTab.dispatchKeyDown(e);
+        }
         return false;
     }
 
@@ -486,6 +517,7 @@ private:
     static constexpr float kTabPad = 16.0f; // horizontal padding per tab
 
     Tab m_activeTab = Tab::Files;
+    bool m_panelFocused = false;
     // Sized to the tab count so adding a Tab can't overflow it (the
     // previous fixed [5] overflowed when the Models tab was added,
     // corrupting the next member). Values are computed in render().
@@ -500,11 +532,14 @@ private:
     // MIDI monitor state
     midi::MidiMonitorBuffer* m_midiMonitor = nullptr;
     PortNameFn m_portNameFn;
+    std::function<void(bool)> m_onVkbdMonitorToggle;
     int  m_midiScrollOffset = 0;
     bool m_midiAutoScroll = true;
     bool m_midiShowClock = false;
     bool m_midiShowSysEx = true;
     bool m_midiShowRealtime = true;  // Start/Stop/Continue
+    bool m_midiShowVkbd = true;      // Virtual Keyboard capture & display
+    MidiMonitorLayout m_midiLayout{};
 
     // Follow action state — all fw2 children; gestures go through
     // their own dispatchMouse* + Widget::capturedWidget() in this
@@ -859,90 +894,107 @@ private:
                       float w, float bodyH) {
         if (!m_midiMonitor) return;
 
-        // MIDI monitor row text — theme small so it scales with the
-        // font-scale preference.
+        m_midiLayout.compute(&tm, x, y, w);
+
+        const auto& pal   = theme().palette;
         const float scale = theme().metrics.fontSizeSmall;
+        const float fScale = scale * 0.92f;
         const float textH = tm.lineHeight(scale);
+        const float fTextH = tm.lineHeight(fScale);
         const float rowH  = textH + 4.0f;
 
-        // ── Toolbar: [Clear] [Auto▼] ──
-        float toolY = y + 2.0f;
-        float toolH = textH + 6.0f;
-        float btnW = 46.0f;
+        auto drawToolbarPill = [&](const Rect& rc, const char* label, bool active,
+                                   Color activeBg, Color activeBorder) {
+            const Color bg = active ? activeBg : pal.controlBg;
+            const Color bd = active ? activeBorder : pal.borderSubtle;
+            r.drawRoundedRectWithBorder(rc.x, rc.y, rc.w, rc.h, 4.0f, bg, bd, 1.0f);
+            const float tw = tm.textWidth(label, scale);
+            const float ty = rc.y + (rc.h - textH) * 0.5f - textH * 0.14f;
+            tm.drawText(r, label, rc.x + (rc.w - tw) * 0.5f, ty, scale,
+                        active ? pal.textPrimary : pal.textSecondary);
+        };
 
-        // Auto-scroll button (right-most) — centered text
-        float bx = x + w - btnW - 4.0f;
-        Color autoCol = m_midiAutoScroll ? Color{60, 130, 80} : Color{50, 50, 56};
-        r.drawRect(bx, toolY, btnW, toolH, autoCol);
-        {
-            float tw = tm.textWidth("Auto", scale);
-            tm.drawText(r, "Auto", bx + (btnW - tw) * 0.5f,
-                         toolY + (toolH - textH) * 0.5f, scale,
-                         ::yawn::ui::Theme::textPrimary);
-        }
+        const bool capturing = m_midiMonitor->enabled();
+        drawToolbarPill(m_midiLayout.pauseBtn,
+                        capturing ? "Rec" : "Paused",
+                        !capturing,
+                        Color(pal.warn.r, pal.warn.g, pal.warn.b, 55),
+                        pal.warn);
+        drawToolbarPill(m_midiLayout.clearBtn, "Clear", false, pal.controlBg, pal.borderSubtle);
+        drawToolbarPill(m_midiLayout.autoBtn, "Auto", m_midiAutoScroll,
+                        Color(pal.success.r, pal.success.g, pal.success.b, 55),
+                        pal.success);
 
-        // Clear button — centered text
-        bx -= btnW + 4.0f;
-        r.drawRect(bx, toolY, btnW, toolH, Color{50, 50, 56});
+        // Live MIDI activity LED + message count
         {
-            float tw = tm.textWidth("Clear", scale);
-            tm.drawText(r, "Clear", bx + (btnW - tw) * 0.5f,
-                         toolY + (toolH - textH) * 0.5f, scale,
-                         ::yawn::ui::Theme::textPrimary);
-        }
+            const size_t head = m_midiMonitor->headIndex();
+            bool recentActivity = false;
+            if (capturing && head > 0 && head > m_midiMonitor->oldestValid()) {
+                const uint32_t lastTs = m_midiMonitor->at(head - 1).timestamp;
+                const uint32_t nowTs  = m_midiMonitor->elapsedMs();
+                recentActivity = (nowTs >= lastTs && (nowTs - lastTs) <= 180u);
+            }
+            const float ledR = 3.5f;
+            const float ledX = x + 10.0f;
+            const float ledY = m_midiLayout.toolY + m_midiLayout.toolH * 0.5f;
+            const Color ledCol = !capturing
+                ? pal.warn
+                : (recentActivity ? pal.success : pal.border);
+            r.drawCircleAA(ledX, ledY, ledR, ledCol);
 
-        // Status: message count
-        {
             char countBuf[32];
             std::snprintf(countBuf, sizeof(countBuf), "%zu msgs",
                           m_midiMonitor->count());
-            tm.drawText(r, countBuf, x + 4,
-                         toolY + (toolH - textH) * 0.5f, scale,
-                         ::yawn::ui::Theme::textDim);
+            const float ty = m_midiLayout.toolY + (m_midiLayout.toolH - textH) * 0.5f - textH * 0.14f;
+            tm.drawText(r, countBuf, ledX + ledR + 6.0f, ty, scale, pal.textSecondary);
         }
 
-        // ── Filter checkboxes row ──
-        float filterY = toolY + toolH + 2.0f;
-        float filterH = textH + 2.0f;
-        float cbSize = 10.0f;
-        float cbTextOff = cbSize + 3.0f;
-        float cbW = 52.0f;
-        float fScale = scale * 0.9f;
+        // ── Filter toggle pills (exact bounds match onMouseDown) ──
+        auto drawFilterPill = [&](const Rect& rc, const char* label, bool checked, Color dotCol) {
+            const Color bg = checked
+                ? Color(dotCol.r, dotCol.g, dotCol.b, 38)
+                : pal.controlBg;
+            const Color bd = checked
+                ? Color(dotCol.r, dotCol.g, dotCol.b, 150)
+                : pal.borderSubtle;
+            r.drawRoundedRectWithBorder(rc.x, rc.y, rc.w, rc.h, 4.0f, bg, bd, 1.0f);
 
-        auto drawCheckbox = [&](float cbx, float fy, float, const char* label, bool checked) {
-            float cy = fy + (filterH - cbSize) * 0.5f;
-            r.drawRect(cbx, cy, cbSize, cbSize, Color{50, 50, 56});
+            const float dotR = 3.2f;
+            const float dotCx = rc.x + 8.5f;
+            const float dotCy = rc.y + rc.h * 0.5f;
             if (checked) {
-                r.drawRect(cbx + 2, cy + 2, cbSize - 4, cbSize - 4, Color{100, 180, 120});
+                r.drawCircleAA(dotCx, dotCy, dotR, dotCol);
+            } else {
+                r.drawCircleOutlineAA(dotCx, dotCy, dotR, pal.textDim, 1.0f);
             }
-            tm.drawText(r, label, cbx + cbTextOff,
-                         fy + (filterH - textH * 0.9f) * 0.5f, fScale,
-                         checked ? ::yawn::ui::Theme::textPrimary
-                                 : ::yawn::ui::Theme::textDim);
+
+            const float ty = rc.y + (rc.h - fTextH) * 0.5f - fTextH * 0.14f;
+            tm.drawText(r, label, rc.x + 15.5f, ty, fScale,
+                        checked ? pal.textPrimary : pal.textDim);
         };
 
-        float fx = x + 4;
-        drawCheckbox(fx, filterY, cbW, "Clock", m_midiShowClock);
-        fx += cbW + 4;
-        drawCheckbox(fx, filterY, cbW, "SysEx", m_midiShowSysEx);
-        fx += cbW + 4;
-        drawCheckbox(fx, filterY, 62.0f, "RT Msgs", m_midiShowRealtime);
+        drawFilterPill(m_midiLayout.clockToggle, "Clock",   m_midiShowClock,    pal.modulation);
+        drawFilterPill(m_midiLayout.sysexToggle, "SysEx",   m_midiShowSysEx,    Color{220, 115, 115});
+        drawFilterPill(m_midiLayout.rtToggle,    "RT Msgs", m_midiShowRealtime, pal.success);
+        drawFilterPill(m_midiLayout.vkbdToggle,  "V-Kbd",   m_midiShowVkbd,     pal.accent);
 
-        float listY = filterY + filterH + 2.0f;
+        float listY = m_midiLayout.listY;
         float listH = bodyH - (listY - y);
         if (listH <= 0) return;
 
         // ── Column header ──
-        float headerH = textH + 2.0f;
-        r.drawRect(x, listY, w, headerH, Color{38, 38, 42});
+        float headerH = textH + 4.0f;
+        r.drawRect(x, listY, w, headerH, pal.controlBg);
+        r.drawRect(x, listY + headerH - 1.0f, w, 1.0f, pal.borderSubtle);
         float hScale = scale * 0.9f;
+        float hTextH = tm.lineHeight(hScale);
         float cx = x + 4;
-        float hTextY = listY + (headerH - textH * 0.9f) * 0.5f;
-        tm.drawText(r, "Time",  cx, hTextY, hScale, ::yawn::ui::Theme::textDim);  cx += 76;
-        tm.drawText(r, "Port",  cx, hTextY, hScale, ::yawn::ui::Theme::textDim);  cx += 36;
-        tm.drawText(r, "Ch",    cx, hTextY, hScale, ::yawn::ui::Theme::textDim);  cx += 24;
-        tm.drawText(r, "Type",  cx, hTextY, hScale, ::yawn::ui::Theme::textDim);  cx += 52;
-        tm.drawText(r, "Data",  cx, hTextY, hScale, ::yawn::ui::Theme::textDim);
+        float hTextY = listY + (headerH - hTextH) * 0.5f - hTextH * 0.14f;
+        tm.drawText(r, "Time",  cx, hTextY, hScale, pal.textSecondary);  cx += 76;
+        tm.drawText(r, "Port",  cx, hTextY, hScale, pal.textSecondary);  cx += 40;
+        tm.drawText(r, "Ch",    cx, hTextY, hScale, pal.textSecondary);  cx += 24;
+        tm.drawText(r, "Type",  cx, hTextY, hScale, pal.textSecondary);  cx += 52;
+        tm.drawText(r, "Data",  cx, hTextY, hScale, pal.textSecondary);
 
         listY += headerH;
         listH -= headerH;
@@ -957,6 +1009,8 @@ private:
         // Count visible (filtered) entries
         using ET = midi::MidiMonitorEntry::Type;
         auto isVisible = [&](const midi::MidiMonitorEntry& e) -> bool {
+            if (e.portIndex == midi::kVirtualKeyboardPort && !m_midiShowVkbd)
+                return false;
             switch (e.type) {
             case ET::Clock:    return m_midiShowClock;
             case ET::SysEx:    return m_midiShowSysEx;
@@ -1030,9 +1084,19 @@ private:
             cx += 76;
 
             // Port
-            std::snprintf(buf, sizeof(buf), "%d", e.portIndex + 1);
-            tm.drawText(r, buf, cx, textY, scale, Color{140, 140, 150});
-            cx += 36;
+            Color portCol = pal.textSecondary;
+            if (e.portIndex == midi::kVirtualKeyboardPort) {
+                std::snprintf(buf, sizeof(buf), "VKbd");
+                portCol = pal.accent;
+            } else if (e.portIndex >= midi::kControllerPortBase) {
+                std::snprintf(buf, sizeof(buf), "C%d",
+                              static_cast<int>(e.portIndex - midi::kControllerPortBase) + 1);
+                portCol = pal.modulation;
+            } else {
+                std::snprintf(buf, sizeof(buf), "P%d", static_cast<int>(e.portIndex) + 1);
+            }
+            tm.drawText(r, buf, cx, textY, scale, portCol);
+            cx += 40;
 
             // Channel (1-based)
             std::snprintf(buf, sizeof(buf), "%2d", e.channel + 1);

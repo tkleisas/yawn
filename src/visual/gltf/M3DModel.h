@@ -50,7 +50,9 @@ struct M3DMesh {
     // For rigged meshes (skinIndex >= 0) vertices stay in mesh-local
     // space; the hierarchy gets reapplied via the joint matrices.
     std::array<float, 16>  worldMatrix{};
-    int                    skinIndex = -1;      // into M3DModel::skins
+    int                    skinIndex    = -1;   // into M3DModel::skins
+    int                    nodeIndex    = -1;   // owning glTF node index
+    bool                   nodeAnimated = false; // vertices kept in mesh-local space; renderer multiplies pose[nodeIndex].world
 };
 
 // Scene-graph node. Preserved from glTF so per-frame animation channels

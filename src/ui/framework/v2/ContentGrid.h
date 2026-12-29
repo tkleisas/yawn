@@ -1,25 +1,28 @@
 #pragma once
-// fw2::ContentGrid — 2×2 panel layout with linked draggable dividers.
+// fw2::ContentGrid — Decoupled, collapsible 2-row dock layout.
 //
-// Mirrors the v1 ContentGrid as a proper fw2::Widget:
-//   • Children are fw2::Widget* — panels slot in directly, no v1 wrappers.
-//   • Horizontal divider spans the full width (shared hRatio for both columns).
-//   • Vertical divider spans the full height  (shared vRatio for both rows).
-//   • Cursor hints: wantsHorizontalResize() / wantsVerticalResize().
-//   • setTopLeft() lets App swap session ↔ arrangement view at runtime.
+// Layout:
+//   ┌───────────────────────────┬───────────────┐
+//   │  topLeft (Session / Arr)  │ topRight      │  ← Independent vertical divider (vTopRatio)
+//   │                           │ (Browser)     │    + collapsible Browser dock
+//   ╞═══════════════════════════╧═══════════════╡  ← Full-width horizontal divider (hRatio)
+//   │  bottomLeft (Mixer)             │ botRight│    + collapsible Mixer dock
+//   │                                 │ (Ret/M) │  ← Independent vertical divider (vBotRatio)
+//   └─────────────────────────────────┴─────────┘
 //
-// Layout (with divider names matching the v1 original):
-//   ┌──────────────┬──────────┐
-//   │  topLeft     │ topRight │  topH  = hRatio × totalH
-//   ├──────────────┼──────────┤
-//   │  bottomLeft  │ botRight │  botH  = (1-hRatio) × totalH - kDiv
-//   └──────────────┴──────────┘
-//      leftW = vRatio × totalW     rightW = rest
+// Improvements over the legacy coupled 2×2 crosshair:
+//   • Browser width and Return/Master width resize independently.
+//   • Browser and Mixer rows can each collapse to a slim clickable restore strip,
+//     giving the remaining panels the full space.
+//   • Proper captureMouse()/releaseMouse() on divider drags + focus-loss guard.
+//   • Simultaneous 4-way corner drag when vertical & horizontal dividers meet.
+//   • Double-click any divider to reset it to its default ratio.
 
 #include "Widget.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 
 namespace yawn {
 namespace ui {
@@ -27,11 +30,12 @@ namespace fw2 {
 
 class ContentGrid : public Widget {
 public:
-    // Own-dispatch container — onMouseDown forwards to its quad
-    // children via cap->dispatchMouseMove. Opt out of the
-    // framework's auto-capture-on-press to dodge the self-recursion
-    // trap (see fw2::Widget GOTCHA in dispatchMouseDown).
+    static constexpr float kDefaultHRatio    = 0.62f;
+    static constexpr float kDefaultVTopRatio = 0.74f;
+    static constexpr float kDefaultVBotRatio = 0.78f;
+
     ContentGrid() {
+        setName("ContentGrid");
         setAutoCaptureOnUnhandledPress(false);
     }
 
@@ -43,21 +47,67 @@ public:
         m_br = bottomRight;
     }
 
-    // Swap just the top-left child (session ↔ arrangement view switch).
-    // Calls invalidate() so the next layout pass repositions the new child.
     void setTopLeft(Widget* w) { m_tl = w; invalidate(); }
 
     void setDividerRatios(float hRatio, float vRatio) {
-        m_hRatio = std::clamp(hRatio, 0.1f, 0.9f);
-        m_vRatio = std::clamp(vRatio, 0.1f, 0.9f);
+        setDividerRatios(hRatio, vRatio, vRatio);
     }
-    float hDividerRatio() const { return m_hRatio; }
-    float vDividerRatio() const { return m_vRatio; }
+
+    void setDividerRatios(float hRatio, float vTopRatio, float vBotRatio) {
+        m_hRatio    = std::clamp(hRatio,    0.1f, 0.9f);
+        m_vTopRatio = std::clamp(vTopRatio, 0.1f, 0.9f);
+        m_vBotRatio = std::clamp(vBotRatio, 0.1f, 0.9f);
+        invalidate();
+    }
+
+    float hDividerRatio()    const { return m_hRatio; }
+    float vDividerRatio()    const { return m_vTopRatio; }
+    float vTopDividerRatio() const { return m_vTopRatio; }
+    float vBotDividerRatio() const { return m_vBotRatio; }
+
+    // ─── Collapsible docks ──────────────────────────────────────────────
+    void setBrowserCollapsed(bool collapsed) {
+        if (m_browserCollapsed == collapsed) return;
+        m_browserCollapsed = collapsed;
+        if (m_tr) m_tr->setVisible(!collapsed);
+        invalidate();
+        if (m_bounds.w > 0 && m_bounds.h > 0) reflowChildren();
+        if (m_onLayoutChanged) m_onLayoutChanged();
+    }
+    bool isBrowserCollapsed() const { return m_browserCollapsed; }
+
+    void setMixerCollapsed(bool collapsed) {
+        if (m_mixerCollapsed == collapsed) return;
+        m_mixerCollapsed = collapsed;
+        if (m_bl) m_bl->setVisible(!collapsed);
+        if (m_br) m_br->setVisible(!collapsed);
+        invalidate();
+        if (m_bounds.w > 0 && m_bounds.h > 0) reflowChildren();
+        if (m_onLayoutChanged) m_onLayoutChanged();
+    }
+    bool isMixerCollapsed() const { return m_mixerCollapsed; }
+
+    void setOnLayoutChanged(std::function<void()> cb) {
+        m_onLayoutChanged = std::move(cb);
+    }
 
     // ─── Cursor hints (queried by App for SDL cursor shape) ─────────────
-    bool wantsHorizontalResize() const { return m_hoverV || m_dragV; }
-    bool wantsVerticalResize()   const { return m_hoverH || m_dragH; }
-    bool isDraggingDivider()     const { return m_dragH || m_dragV; }
+    bool wantsHorizontalResize() const {
+        return m_hoverVTop || m_hoverVBot || m_dragVTop || m_dragVBot;
+    }
+    bool wantsVerticalResize() const {
+        return m_hoverH || m_dragH;
+    }
+    bool isDraggingDivider() const {
+        return m_dragH || m_dragVTop || m_dragVBot;
+    }
+
+    // Test & inspection helpers
+    Rect browserRestoreRect() const { return m_browserRestoreRect; }
+    Rect mixerRestoreRect()   const { return m_mixerRestoreRect; }
+    float vTopDivX()          const { return m_vTopDivX; }
+    float vBotDivX()          const { return m_vBotDivX; }
+    float hDivY()             const { return m_hDivY; }
 
     // ─── Measure / Layout ───────────────────────────────────────────────
 
@@ -66,133 +116,165 @@ public:
     }
 
     void onLayout(Rect bounds, UIContext& ctx) override {
-        // Keep the secondary panes (bottom row = mixer, right column)
-        // at constant PIXEL size when our overall size changes — the
-        // detail panel / piano roll growing below us, or a window
-        // resize. The dividers are stored as ratios, and re-applying a
-        // ratio to a changed size rescales BOTH panes proportionally —
-        // dragging a bottom panel's splitter visibly resized the mixer
-        // row too. Instead, convert the ratio so the secondary pane's
-        // pixel size survives and the top-left (session/arrangement)
-        // pane absorbs all the elastic space. recomputeDividers()'s
-        // pixel minimums still bound the result.
+        // Preserve secondary panes' pixel sizes when overall container size changes
+        // (e.g. window resize or bottom DetailPanel / PianoRoll open/close).
         if (m_lastH > kDividerSize && bounds.h > kDividerSize &&
-            bounds.h != m_lastH) {
+            bounds.h != m_lastH && !m_mixerCollapsed) {
             const float botPx = m_lastH - m_hRatio * m_lastH - kDividerSize;
             m_hRatio = std::clamp(
-                (bounds.h - kDividerSize - botPx) / bounds.h, 0.02f, 0.98f);
+                (bounds.h - kDividerSize - botPx) / bounds.h, 0.05f, 0.95f);
         }
         if (m_lastW > kDividerSize && bounds.w > kDividerSize &&
             bounds.w != m_lastW) {
-            const float rightPx = m_lastW - m_vRatio * m_lastW - kDividerSize;
-            m_vRatio = std::clamp(
-                (bounds.w - kDividerSize - rightPx) / bounds.w, 0.02f, 0.98f);
+            if (!m_browserCollapsed) {
+                const float rightTopPx = m_lastW - m_vTopRatio * m_lastW - kDividerSize;
+                m_vTopRatio = std::clamp(
+                    (bounds.w - kDividerSize - rightTopPx) / bounds.w, 0.05f, 0.95f);
+            }
+            if (!m_mixerCollapsed) {
+                const float rightBotPx = m_lastW - m_vBotRatio * m_lastW - kDividerSize;
+                m_vBotRatio = std::clamp(
+                    (bounds.w - kDividerSize - rightBotPx) / bounds.w, 0.05f, 0.95f);
+            }
         }
         m_lastW = bounds.w;
         m_lastH = bounds.h;
-
         m_bounds = bounds;
-        recomputeDividers();
 
-        float x = bounds.x, y = bounds.y;
-
-        float leftW  = m_vDivX - x;
-        float rightW = (x + bounds.w) - (m_vDivX + kDividerSize);
-        float topH   = m_hDivY - y;
-        float botH   = (y + bounds.h) - (m_hDivY + kDividerSize);
-        float rx     = m_vDivX + kDividerSize;
-        float by     = m_hDivY + kDividerSize;
-
-        auto layout1 = [&](Widget* w, float wx, float wy, float ww, float wh) {
-            if (!w) return;
-            w->measure(Constraints::tight(ww, wh), ctx);
-            w->layout(Rect{wx, wy, ww, wh}, ctx);
-        };
-
-        layout1(m_tl, x,  y,  leftW,  topH);
-        layout1(m_tr, rx, y,  rightW, topH);
-        layout1(m_bl, x,  by, leftW,  botH);
-        layout1(m_br, rx, by, rightW, botH);
+        layoutChildren(ctx, /*invalidateChildren*/false);
     }
 
     // ─── Render ─────────────────────────────────────────────────────────
 
     void render(UIContext& ctx) override {
-        // Render children first, then overlay the divider bars.
         if (m_tl && m_tl->isVisible()) m_tl->render(ctx);
-        if (m_tr && m_tr->isVisible()) m_tr->render(ctx);
-        if (m_bl && m_bl->isVisible()) m_bl->render(ctx);
-        if (m_br && m_br->isVisible()) m_br->render(ctx);
+        if (!m_browserCollapsed && m_tr && m_tr->isVisible()) m_tr->render(ctx);
+        if (!m_mixerCollapsed) {
+            if (m_bl && m_bl->isVisible()) m_bl->render(ctx);
+            if (m_br && m_br->isVisible()) m_br->render(ctx);
+        }
 
-        // Let the registered painter draw the dividers.
+        // Registered painter draws dividers & collapsed restore strips on top.
         Widget::render(ctx);
     }
 
     // ─── Mouse events ───────────────────────────────────────────────────
 
     bool onMouseDown(MouseEvent& e) override {
-        float mx = e.x, my = e.y;
+        const float mx = e.x, my = e.y;
 
-        bool onH = std::fabs(my - m_hDivY) < kHitZone
-                && mx >= m_bounds.x && mx < m_bounds.x + m_bounds.w;
-        bool onV = std::fabs(mx - m_vDivX) < kHitZone
-                && my >= m_bounds.y && my < m_bounds.y + m_bounds.h;
-
-        if (onH || onV) {
-            m_dragH = onH;
-            m_dragV = onV;
-            m_dragStartMX    = mx;
-            m_dragStartMY    = my;
-            m_dragStartHRatio = m_hRatio;
-            m_dragStartVRatio = m_vRatio;
-            return true;  // gesture SM takes capture
+        // 1. Collapsed dock restore strips
+        if (m_browserCollapsed && m_browserRestoreRect.contains(mx, my)) {
+            setBrowserCollapsed(false);
+            return true;
+        }
+        if (m_mixerCollapsed && m_mixerRestoreRect.contains(mx, my)) {
+            setMixerCollapsed(false);
+            return true;
         }
 
-        // Dispatch to the child that contains the click.
-        for (Widget* w : {m_tl, m_tr, m_bl, m_br}) {
-            if (w && w->isVisible() && w->bounds().contains(mx, my))
-                return w->dispatchMouseDown(e);
+        // 2. Divider hit-testing
+        const bool onH = !m_mixerCollapsed
+            && std::fabs(my - (m_hDivY + kDividerSize * 0.5f)) < kHitZone
+            && mx >= m_bounds.x && mx < m_bounds.x + m_bounds.w;
+
+        const float topEndY = m_mixerCollapsed
+            ? (m_bounds.y + m_bounds.h - kCollapsedStrip)
+            : m_hDivY;
+        const bool onVTop = !m_browserCollapsed
+            && std::fabs(mx - (m_vTopDivX + kDividerSize * 0.5f)) < kHitZone
+            && my >= m_bounds.y && my < topEndY + kHitZone;
+
+        const bool onVBot = !m_mixerCollapsed
+            && std::fabs(mx - (m_vBotDivX + kDividerSize * 0.5f)) < kHitZone
+            && my >= m_hDivY - kHitZone && my < m_bounds.y + m_bounds.h;
+
+        if (onH || onVTop || onVBot) {
+            // Double-click resets the clicked divider(s) to default ratios.
+            if (e.clickCount >= 2) {
+                if (onH)    m_hRatio    = kDefaultHRatio;
+                if (onVTop) m_vTopRatio = kDefaultVTopRatio;
+                if (onVBot) m_vBotRatio = kDefaultVBotRatio;
+                reflowChildren();
+                if (m_onLayoutChanged) m_onLayoutChanged();
+                return true;
+            }
+
+            m_dragH    = onH;
+            m_dragVTop = onVTop;
+            m_dragVBot = onVBot && !onVTop; // avoid grabbing both unless genuinely distinct
+            if (onH && onVTop && onVBot && std::fabs(m_vTopDivX - m_vBotDivX) < kHitZone) {
+                m_dragVTop = true;
+                m_dragVBot = true;
+            }
+            m_dragStartMX        = mx;
+            m_dragStartMY        = my;
+            m_dragStartHRatio    = m_hRatio;
+            m_dragStartVTopRatio = m_vTopRatio;
+            m_dragStartVBotRatio = m_vBotRatio;
+            captureMouse();
+            return true;
+        }
+
+        // 3. Forward click to visible child quadrant
+        if (m_tl && m_tl->isVisible() && m_tl->bounds().contains(mx, my))
+            return m_tl->dispatchMouseDown(e);
+        if (!m_browserCollapsed && m_tr && m_tr->isVisible() && m_tr->bounds().contains(mx, my))
+            return m_tr->dispatchMouseDown(e);
+        if (!m_mixerCollapsed) {
+            if (m_bl && m_bl->isVisible() && m_bl->bounds().contains(mx, my))
+                return m_bl->dispatchMouseDown(e);
+            if (m_br && m_br->isVisible() && m_br->bounds().contains(mx, my))
+                return m_br->dispatchMouseDown(e);
         }
         return false;
     }
 
     bool onMouseMove(MouseMoveEvent& e) override {
-        float mx = e.x, my = e.y;
+        const float mx = e.x, my = e.y;
 
-        if (m_dragH) {
-            float delta = my - m_dragStartMY;
-            float newRatio = m_dragStartHRatio + delta / m_bounds.h;
-            m_hRatio = std::clamp(newRatio,
-                                  kMinTop    / m_bounds.h,
-                                  1.0f - (kMinBottom + kDividerSize) / m_bounds.h);
-            reflowChildren();
+        if (m_dragH || m_dragVTop || m_dragVBot) {
+            // Focus-loss / external capture release guard
+            if (!hasMouseCapture()) {
+                m_dragH = m_dragVTop = m_dragVBot = false;
+                return false;
+            }
+            bool changed = false;
+            if (m_dragH && m_bounds.h > kDividerSize) {
+                const float delta = my - m_dragStartMY;
+                const float newRatio = m_dragStartHRatio + delta / m_bounds.h;
+                m_hRatio = std::clamp(newRatio,
+                                      kMinTop / m_bounds.h,
+                                      1.0f - (kMinBottom + kDividerSize) / m_bounds.h);
+                changed = true;
+            }
+            if (m_dragVTop && m_bounds.w > kDividerSize) {
+                const float delta = mx - m_dragStartMX;
+                const float newRatio = m_dragStartVTopRatio + delta / m_bounds.w;
+                m_vTopRatio = std::clamp(newRatio,
+                                         kMinLeft / m_bounds.w,
+                                         1.0f - (kMinRight + kDividerSize) / m_bounds.w);
+                changed = true;
+            }
+            if (m_dragVBot && m_bounds.w > kDividerSize) {
+                const float delta = mx - m_dragStartMX;
+                const float newRatio = m_dragStartVBotRatio + delta / m_bounds.w;
+                m_vBotRatio = std::clamp(newRatio,
+                                         kMinLeft / m_bounds.w,
+                                         1.0f - (kMinRight + kDividerSize) / m_bounds.w);
+                changed = true;
+            }
+            if (changed) reflowChildren();
             return true;
         }
-        if (m_dragV) {
-            float delta = mx - m_dragStartMX;
-            float newRatio = m_dragStartVRatio + delta / m_bounds.w;
-            m_vRatio = std::clamp(newRatio,
-                                  kMinLeft  / m_bounds.w,
-                                  1.0f - (kMinRight + kDividerSize) / m_bounds.w);
-            reflowChildren();
-            return true;
-        }
 
-        // Something captured fw2 mouse (panel scrollbar drag, fader drag,
-        // knob drag, envelope point drag, …). Forward the move so the
-        // captured widget sees its drag continue. ContentGrid isn't in
-        // a fw2 parent tree so no one else routes this for us. The
-        // captured widget can be a deep descendant of any of the four
-        // quadrants — check by visual containment rather than by
-        // direct-child identity, otherwise controls inside mixer /
-        // browser / return panels (faders, knobs, dropdowns) never
-        // receive drag updates.
-        if (Widget* cap = capturedWidget()) {
+        // Forward to any descendant holding mouse capture (faders, knobs, scrollbars)
+        if (Widget* cap = capturedWidget(); cap && cap != this) {
             const Rect& cb = cap->bounds();
-            bool inside = cb.x >= m_bounds.x
-                       && cb.x + cb.w <= m_bounds.x + m_bounds.w
-                       && cb.y >= m_bounds.y
-                       && cb.y + cb.h <= m_bounds.y + m_bounds.h;
+            const bool inside = cb.x >= m_bounds.x
+                             && cb.x + cb.w <= m_bounds.x + m_bounds.w
+                             && cb.y >= m_bounds.y
+                             && cb.y + cb.h <= m_bounds.y + m_bounds.h;
             if (inside) {
                 MouseMoveEvent ce = e;
                 ce.lx = e.x - cb.x;
@@ -202,25 +284,43 @@ public:
             }
         }
 
-        m_hoverH = std::fabs(my - m_hDivY) < kHitZone
-                && mx >= m_bounds.x && mx < m_bounds.x + m_bounds.w;
-        m_hoverV = std::fabs(mx - m_vDivX) < kHitZone
-                && my >= m_bounds.y && my < m_bounds.y + m_bounds.h;
-        return m_hoverH || m_hoverV;
+        // Hover state for dividers & restore strips
+        m_hoverBrowserRestore = m_browserCollapsed && m_browserRestoreRect.contains(mx, my);
+        m_hoverMixerRestore   = m_mixerCollapsed   && m_mixerRestoreRect.contains(mx, my);
+
+        m_hoverH = !m_mixerCollapsed
+            && std::fabs(my - (m_hDivY + kDividerSize * 0.5f)) < kHitZone
+            && mx >= m_bounds.x && mx < m_bounds.x + m_bounds.w;
+
+        const float topEndY = m_mixerCollapsed
+            ? (m_bounds.y + m_bounds.h - kCollapsedStrip)
+            : m_hDivY;
+        m_hoverVTop = !m_browserCollapsed
+            && std::fabs(mx - (m_vTopDivX + kDividerSize * 0.5f)) < kHitZone
+            && my >= m_bounds.y && my < topEndY + kHitZone;
+
+        m_hoverVBot = !m_mixerCollapsed
+            && std::fabs(mx - (m_vBotDivX + kDividerSize * 0.5f)) < kHitZone
+            && my >= m_hDivY - kHitZone && my < m_bounds.y + m_bounds.h;
+
+        return m_hoverH || m_hoverVTop || m_hoverVBot ||
+               m_hoverBrowserRestore || m_hoverMixerRestore;
     }
 
     bool onMouseUp(MouseEvent& e) override {
-        bool wasDragging = m_dragH || m_dragV;
-        m_dragH = m_dragV = false;
-        // Forward mouseUp to the captured widget (descendant at any
-        // depth) so its gesture SM can end its drag + release capture.
-        // Same bounds-check rationale as onMouseMove above.
-        if (Widget* cap = capturedWidget()) {
+        const bool wasDragging = m_dragH || m_dragVTop || m_dragVBot;
+        if (wasDragging) {
+            m_dragH = m_dragVTop = m_dragVBot = false;
+            releaseMouse();
+            if (m_onLayoutChanged) m_onLayoutChanged();
+            return true;
+        }
+        if (Widget* cap = capturedWidget(); cap && cap != this) {
             const Rect& cb = cap->bounds();
-            bool inside = cb.x >= m_bounds.x
-                       && cb.x + cb.w <= m_bounds.x + m_bounds.w
-                       && cb.y >= m_bounds.y
-                       && cb.y + cb.h <= m_bounds.y + m_bounds.h;
+            const bool inside = cb.x >= m_bounds.x
+                             && cb.x + cb.w <= m_bounds.x + m_bounds.w
+                             && cb.y >= m_bounds.y
+                             && cb.y + cb.h <= m_bounds.y + m_bounds.h;
             if (inside) {
                 MouseEvent ce = e;
                 ce.lx = e.x - cb.x;
@@ -229,14 +329,20 @@ public:
                 return true;
             }
         }
-        return wasDragging;
+        return false;
     }
 
     bool onScroll(ScrollEvent& e) override {
-        float mx = e.x, my = e.y;
-        for (Widget* w : {m_tl, m_tr, m_bl, m_br}) {
-            if (w && w->isVisible() && w->bounds().contains(mx, my))
-                return w->dispatchScroll(e);
+        const float mx = e.x, my = e.y;
+        if (m_tl && m_tl->isVisible() && m_tl->bounds().contains(mx, my))
+            return m_tl->dispatchScroll(e);
+        if (!m_browserCollapsed && m_tr && m_tr->isVisible() && m_tr->bounds().contains(mx, my))
+            return m_tr->dispatchScroll(e);
+        if (!m_mixerCollapsed) {
+            if (m_bl && m_bl->isVisible() && m_bl->bounds().contains(mx, my))
+                return m_bl->dispatchScroll(e);
+            if (m_br && m_br->isVisible() && m_br->bounds().contains(mx, my))
+                return m_br->dispatchScroll(e);
         }
         return false;
     }
@@ -244,17 +350,32 @@ public:
     // ─── Painter data (read by Fw2Painters.cpp) ─────────────────────────
 
     struct PaintData {
-        float vDivX   = 0, hDivY   = 0;
-        float bx      = 0, by      = 0, bw = 0, bh = 0;
-        bool  hoverH  = false, hoverV  = false;
-        bool  dragH   = false, dragV   = false;
-        float divSize = 4.f;
+        float vTopDivX = 0, vBotDivX = 0, hDivY = 0;
+        float bx = 0, by = 0, bw = 0, bh = 0;
+        float topH = 0;
+        bool  hoverH = false, hoverVTop = false, hoverVBot = false;
+        bool  dragH  = false, dragVTop  = false, dragVBot  = false;
+        bool  browserCollapsed = false;
+        bool  mixerCollapsed   = false;
+        bool  hoverBrowserRestore = false;
+        bool  hoverMixerRestore   = false;
+        Rect  browserRestoreRect{};
+        Rect  mixerRestoreRect{};
+        float divSize = 4.0f;
     };
 
     PaintData paintData() const {
-        return {m_vDivX, m_hDivY,
+        const float topH = m_mixerCollapsed
+            ? std::max(0.0f, m_bounds.h - kCollapsedStrip)
+            : std::max(0.0f, m_hDivY - m_bounds.y);
+        return {m_vTopDivX, m_vBotDivX, m_hDivY,
                 m_bounds.x, m_bounds.y, m_bounds.w, m_bounds.h,
-                m_hoverH, m_hoverV, m_dragH, m_dragV,
+                topH,
+                m_hoverH, m_hoverVTop, m_hoverVBot,
+                m_dragH, m_dragVTop, m_dragVBot,
+                m_browserCollapsed, m_mixerCollapsed,
+                m_hoverBrowserRestore, m_hoverMixerRestore,
+                m_browserRestoreRect, m_mixerRestoreRect,
                 kDividerSize};
     }
 
@@ -264,81 +385,135 @@ private:
     Widget* m_bl = nullptr;
     Widget* m_br = nullptr;
 
-    float m_hRatio = 0.6f;
-    float m_vRatio = 0.70f;
+    float m_hRatio    = kDefaultHRatio;
+    float m_vTopRatio = kDefaultVTopRatio;
+    float m_vBotRatio = kDefaultVBotRatio;
 
-    float m_vDivX = 0;
-    float m_hDivY = 0;
+    bool m_browserCollapsed = false;
+    bool m_mixerCollapsed   = false;
 
-    // Last laid-out size — lets onLayout detect size changes and
-    // preserve the secondary panes' pixel size (see comment there).
+    float m_vTopDivX = 0;
+    float m_vBotDivX = 0;
+    float m_hDivY    = 0;
+
+    Rect m_browserRestoreRect{};
+    Rect m_mixerRestoreRect{};
+
     float m_lastW = 0;
     float m_lastH = 0;
 
-    bool  m_dragH = false, m_dragV = false;
+    bool  m_dragH = false, m_dragVTop = false, m_dragVBot = false;
     float m_dragStartMX = 0, m_dragStartMY = 0;
-    float m_dragStartHRatio = 0, m_dragStartVRatio = 0;
+    float m_dragStartHRatio = 0, m_dragStartVTopRatio = 0, m_dragStartVBotRatio = 0;
 
-    bool m_hoverH = false, m_hoverV = false;
+    bool m_hoverH = false, m_hoverVTop = false, m_hoverVBot = false;
+    bool m_hoverBrowserRestore = false, m_hoverMixerRestore = false;
 
-    static constexpr float kDividerSize = 4.0f;
-    static constexpr float kHitZone    = 6.0f;
-    static constexpr float kMinLeft    = 200.0f;
-    static constexpr float kMinRight   = 150.0f;
-    static constexpr float kMinTop     = 100.0f;
-    static constexpr float kMinBottom  = 80.0f;
+    std::function<void()> m_onLayoutChanged;
 
-    void recomputeDividers() {
-        float x = m_bounds.x, y = m_bounds.y;
-        float w = m_bounds.w, h = m_bounds.h;
+    static constexpr float kDividerSize    = 4.0f;
+    static constexpr float kHitZone        = 6.0f;
+    static constexpr float kCollapsedStrip = 16.0f;
+    static constexpr float kMinLeft        = 200.0f;
+    static constexpr float kMinRight       = 150.0f;
+    static constexpr float kMinTop         = 100.0f;
+    static constexpr float kMinBottom      = 80.0f;
 
-        float leftW = std::max(kMinLeft, m_vRatio * w);
+    static float computeVerticalSplit(float w, float ratio) {
+        float leftW = std::max(kMinLeft, ratio * w);
         float rightW = w - leftW - kDividerSize;
         if (rightW < kMinRight) {
             rightW = kMinRight;
-            leftW  = w - rightW - kDividerSize;
+            leftW  = std::max(0.0f, w - rightW - kDividerSize);
         }
-
-        float topH   = std::max(kMinTop, m_hRatio * h);
-        float botH   = h - topH - kDividerSize;
-        if (botH < kMinBottom) {
-            botH = kMinBottom;
-            topH = h - botH - kDividerSize;
-        }
-
-        m_vDivX = x + leftW;
-        m_hDivY = y + topH;
+        return leftW;
     }
 
-    // Re-layout children mid-drag when the divider ratio changes.
-    // The fw2 layout cache on a child keys on (bounds, measure-version,
-    // epoch): if we only invalidate *ourselves* the child still thinks
-    // its previous bounds are valid until something bumps its own
-    // measure version. invalidate() on each child sidesteps the cache
-    // and forces its layout to recompute on the next pass driven by
-    // this reflow call.
-    void reflowChildren() {
+    void recomputeDividers() {
+        const float x = m_bounds.x, y = m_bounds.y;
+        const float w = m_bounds.w, h = m_bounds.h;
+
+        float topH = h;
+        if (m_mixerCollapsed) {
+            topH = std::max(0.0f, h - kCollapsedStrip);
+            m_hDivY = y + topH;
+            m_mixerRestoreRect = {x, y + topH, w, std::min(kCollapsedStrip, h)};
+        } else {
+            topH = std::max(kMinTop, m_hRatio * h);
+            float botH = h - topH - kDividerSize;
+            if (botH < kMinBottom) {
+                botH = kMinBottom;
+                topH = std::max(0.0f, h - botH - kDividerSize);
+            }
+            m_hDivY = y + topH;
+            m_mixerRestoreRect = {};
+        }
+
+        if (m_browserCollapsed) {
+            const float stripW = std::min(kCollapsedStrip, w);
+            m_vTopDivX = x + std::max(0.0f, w - stripW);
+            m_browserRestoreRect = {m_vTopDivX, y, stripW, topH};
+        } else {
+            m_vTopDivX = x + computeVerticalSplit(w, m_vTopRatio);
+            m_browserRestoreRect = {};
+        }
+
+        m_vBotDivX = x + computeVerticalSplit(w, m_vBotRatio);
+    }
+
+    void layoutChildren(UIContext& ctx, bool invalidateChildren) {
         recomputeDividers();
 
-        float x = m_bounds.x, y = m_bounds.y;
-        float leftW  = m_vDivX - x;
-        float rightW = (x + m_bounds.w) - (m_vDivX + kDividerSize);
-        float topH   = m_hDivY - y;
-        float botH   = (y + m_bounds.h) - (m_hDivY + kDividerSize);
-        float rx     = m_vDivX + kDividerSize;
-        float by     = m_hDivY + kDividerSize;
+        const float x = m_bounds.x, y = m_bounds.y;
+        const float w = m_bounds.w, h = m_bounds.h;
+        const float topH = m_mixerCollapsed
+            ? std::max(0.0f, h - kCollapsedStrip)
+            : std::max(0.0f, m_hDivY - y);
 
-        UIContext& ctx = UIContext::global();
-        auto relayout = [&](Widget* w, float wx, float wy, float ww, float wh) {
-            if (!w) return;
-            w->invalidate();                                   // force child layout miss
-            w->measure(Constraints::tight(ww, wh), ctx);
-            w->layout(Rect{wx, wy, ww, wh}, ctx);
+        auto place = [&](Widget* child, float wx, float wy, float ww, float wh) {
+            if (!child) return;
+            if (invalidateChildren) child->invalidate();
+            child->measure(Constraints::tight(ww, wh), ctx);
+            child->layout(Rect{wx, wy, ww, wh}, ctx);
         };
-        relayout(m_tl, x,  y,  leftW,  topH);
-        relayout(m_tr, rx, y,  rightW, topH);
-        relayout(m_bl, x,  by, leftW,  botH);
-        relayout(m_br, rx, by, rightW, botH);
+
+        if (m_browserCollapsed) {
+            const float leftW = std::max(0.0f, m_vTopDivX - x);
+            place(m_tl, x, y, leftW, topH);
+            if (m_tr) m_tr->setVisible(false);
+        } else {
+            const float leftTopW  = std::max(0.0f, m_vTopDivX - x);
+            const float rightTopX = m_vTopDivX + kDividerSize;
+            const float rightTopW = std::max(0.0f, (x + w) - rightTopX);
+            place(m_tl, x, y, leftTopW, topH);
+            if (m_tr) {
+                m_tr->setVisible(true);
+                place(m_tr, rightTopX, y, rightTopW, topH);
+            }
+        }
+
+        if (m_mixerCollapsed) {
+            if (m_bl) m_bl->setVisible(false);
+            if (m_br) m_br->setVisible(false);
+        } else {
+            const float botY      = m_hDivY + kDividerSize;
+            const float botH      = std::max(0.0f, (y + h) - botY);
+            const float leftBotW  = std::max(0.0f, m_vBotDivX - x);
+            const float rightBotX = m_vBotDivX + kDividerSize;
+            const float rightBotW = std::max(0.0f, (x + w) - rightBotX);
+            if (m_bl) {
+                m_bl->setVisible(true);
+                place(m_bl, x, botY, leftBotW, botH);
+            }
+            if (m_br) {
+                m_br->setVisible(true);
+                place(m_br, rightBotX, botY, rightBotW, botH);
+            }
+        }
+    }
+
+    void reflowChildren() {
+        layoutChildren(UIContext::global(), /*invalidateChildren*/true);
     }
 };
 

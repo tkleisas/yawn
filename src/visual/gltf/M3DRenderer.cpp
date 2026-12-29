@@ -473,6 +473,8 @@ void M3DRenderer::uploadModel(const M3DModel& model, Model& dst) {
         gm.materialIndex = src.materialIndex;
         gm.worldMatrix   = src.worldMatrix;
         gm.skinIndex     = src.skinIndex;
+        gm.nodeIndex     = src.nodeIndex;
+        gm.nodeAnimated  = src.nodeAnimated;
     }
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -777,6 +779,10 @@ void M3DRenderer::drawInstance(const M3DInstance& inst) {
 
     for (const auto& gm : mdl.meshes) {
         Mat4 model = outerModel;
+        if (gm.nodeAnimated && gm.nodeIndex >= 0 &&
+            gm.nodeIndex < static_cast<int>(mdl.pose.size())) {
+            model = multiply(outerModel, mdl.pose[gm.nodeIndex].world);
+        }
         Mat4 mvp   = multiply(m_viewProj, model);
         if (m_locModel >= 0) glUniformMatrix4fv(m_locModel, 1, GL_FALSE, model.data());
         if (m_locMVP   >= 0) glUniformMatrix4fv(m_locMVP,   1, GL_FALSE, mvp.data());
@@ -848,11 +854,11 @@ void M3DRenderer::drawInstances(const std::vector<M3DInstance>& instances) {
         Model& mdl = m_models[mi];
         if (mdl.meshes.empty()) continue;
 
-        bool hasSkin = false;
+        bool hasDynamic = !mdl.animations.empty();
         for (const auto& gm : mdl.meshes)
-            if (gm.skinIndex >= 0) { hasSkin = true; break; }
+            if (gm.skinIndex >= 0 || gm.nodeAnimated) { hasDynamic = true; break; }
 
-        if (hasSkin || !ui::GlCaps::instancedArrays()) {
+        if (hasDynamic || !ui::GlCaps::instancedArrays()) {
             // Per-instance pose → no batching; use the uniform path.
             // Also the route for GL 3.1 contexts without
             // ARB_instanced_arrays: same image, one draw per instance.

@@ -19,6 +19,8 @@ int runAppProbeShader(int, char*[], int);
 // v1 ConfirmDialogWidget retired — fw2::ConfirmDialog lives on
 // LayerStack::Modal (include "ui/framework/v2/Dialog.h" to use it).
 #include "ui/framework/v2/TextInputDialog.h"
+#include "ui/framework/v2/CaptureMidiDialog.h"
+#include "midi/MidiCapture.h"
 #include "ui/panels/PreferencesDialog.h"
 #include "ui/framework/v2/ExportDialog.h"
 #include "ui/framework/v2/AutoSampleDialog.h"
@@ -470,6 +472,7 @@ private:
     // v1 m_confirmDialog retired — use fw2::ConfirmDialog.
     // TextInputDialog migrated to fw2 — value-typed member now.
     ui::fw2::FwTextInputDialog    m_textInputDialog;
+    ui::fw2::FwCaptureMidiDialog  m_captureMidiDialog;
     // PreferencesDialog migrated to fw2 — value-typed member since it's
     // no longer a Widget subclass; lifetime is the App itself.
     ui::fw2::FwPreferencesDialog  m_preferencesDialog;
@@ -492,6 +495,12 @@ private:
     midi::MidiEngine m_midiEngine;
     midi::RtpMidiReceiver m_rtpMidiReceiver;
     midi::MidiMonitorBuffer m_midiMonitor;
+    size_t m_lastCapturedMidiHead = 0;
+
+    void triggerCaptureMidi(int explicitTrack = -1, int explicitScene = -1);
+    void commitCapturedMidi(int trackIdx, int sceneIdx,
+                            const midi::MidiCapturePhrase& phrase,
+                            const ui::fw2::FwCaptureMidiDialog::CommitResult& res);
     midi::MidiLearnManager m_midiLearnManager;
     Project m_project;
     undo::UndoManager m_undoManager;

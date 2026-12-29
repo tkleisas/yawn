@@ -75,6 +75,9 @@ public:
         // tempo so a peer pressing play also starts this app. Off
         // by default per Link convention.
         bool linkStartStopSync      = false;
+        // Retrospective MIDI Capture — show dialog with 3 BPM choices + preview
+        // (when off, Capture commits immediately using the best-match BPM).
+        bool captureMidiShowDialog  = true;
     };
 
     using ResultCallback = std::function<void(PreferencesResult)>;
@@ -184,6 +187,7 @@ private:
     // across vector reallocations.
     std::vector<std::unique_ptr<FwCheckbox>> m_midiInputChecks;
     std::vector<std::unique_ptr<FwCheckbox>> m_midiOutputChecks;
+    FwCheckbox m_captureDialogCheckbox{"Show Capture MIDI dialog (3 BPM choices & preview)"};
 
     // Audio tab — Plugin Delay Compensation toggle (off by default).
     FwCheckbox m_pdcCheckbox{"Latency Compensation"};

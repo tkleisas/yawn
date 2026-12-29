@@ -115,6 +115,7 @@ TEST(Fw2ContentGrid, HorizontalDividerDragResizesRows) {
 
     const float hDivY0 = tl.lastBounds.h;      // top row height
     const float leftW0 = tl.lastBounds.w;
+    const float botLeftW0 = bl.lastBounds.w;
 
     MouseEvent dn{};
     dn.x = leftW0 * 0.5f;
@@ -131,7 +132,7 @@ TEST(Fw2ContentGrid, HorizontalDividerDragResizesRows) {
     EXPECT_GT(tl.lastBounds.h, hDivY0);
     EXPECT_LT(bl.lastBounds.h, 800 - hDivY0);
     EXPECT_FLOAT_EQ(tl.lastBounds.w, leftW0);
-    EXPECT_FLOAT_EQ(bl.lastBounds.w, leftW0);
+    EXPECT_FLOAT_EQ(bl.lastBounds.w, botLeftW0);
 }
 
 // ─── Captured-child event forwarding ─────────────────────────────────────

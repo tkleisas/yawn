@@ -44,6 +44,10 @@ static_assert(sizeof(MidiMonitorEntry) <= 32, "MidiMonitorEntry should be compac
 // ~2 MB buffer: 2097152 / 32 = 65536 entries. Use 65536 (power of 2).
 static constexpr size_t kMonitorCapacity = 65536;
 
+// Special portIndex sentinels for non-hardware MIDI sources.
+static constexpr uint8_t kControllerPortBase  = 100;
+static constexpr uint8_t kVirtualKeyboardPort = 254;
+
 class MidiMonitorBuffer {
 public:
     MidiMonitorBuffer() {

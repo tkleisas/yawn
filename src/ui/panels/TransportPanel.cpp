@@ -170,8 +170,9 @@ void TransportPanel::onLayout(Rect bounds, UIContext& ctx) {
     // the three arming controls (clip / automation / arrangement) are paired.
     const float autoBtnW  = 56.0f;
     const float arrBtnW   = 56.0f;
+    const float capBtnW   = 52.0f;
     const float totalBtnW = 4 * btnSize + 3 * btnGap + btnGap + autoBtnW
-                          + btnGap + arrBtnW;
+                          + btnGap + arrBtnW + btnGap + capBtnW;
     const float centerX   = bounds.x + (bounds.w - totalBtnW) * 0.5f;
 
     m_homeBtnX = centerX;                          m_homeBtnY = btnY;
@@ -186,6 +187,8 @@ void TransportPanel::onLayout(Rect bounds, UIContext& ctx) {
     m_autoBtnW = autoBtnW;                         m_autoBtnH = btnSize;
     m_arrBtnX  = m_autoBtnX + autoBtnW + btnGap;   m_arrBtnY  = btnY;
     m_arrBtnW  = arrBtnW;                          m_arrBtnH  = btnSize;
+    m_capBtnX  = m_arrBtnX + arrBtnW + btnGap;     m_capBtnY  = btnY;
+    m_capBtnW  = capBtnW;                          m_capBtnH  = btnSize;
 
     // ── Right side: Link toggle (rightmost), velocity selector left of it ──
     // Wide enough for the state label ("LINK off"/"LINK on") — a bare
@@ -634,6 +637,33 @@ void TransportPanel::paintTransportButtons(Renderer2D& r, TextMetrics* tmPtr) {
                              fs, tc);
         }
     }
+
+    // CAP — retrospective MIDI capture (Ableton Move style).
+    {
+        const bool hovered = (m_hoveredBtn == 7);
+        const Color bg = m_hasCapturedMidi
+            ? (hovered ? Color::lerp(pal.panelBg, pal.accent, 0.38f)
+                       : Color::lerp(pal.panelBg, pal.accent, 0.22f))
+            : (hovered ? pal.controlHover : pal.panelBg);
+        const Color brd = m_hasCapturedMidi ? pal.accent
+                        : (hovered ? pal.border : pal.borderSubtle);
+        const Color tc  = m_hasCapturedMidi ? pal.textPrimary : pal.textSecondary;
+        r.drawRoundedRectWithBorder(m_capBtnX, m_capBtnY, m_capBtnW, m_capBtnH,
+                                    cornerR, bg, brd, 1.0f);
+        if (m_hasCapturedMidi) {
+            // Subtle glowing indicator dot in top-right corner
+            r.drawCircleAA(m_capBtnX + m_capBtnW - 6.0f, m_capBtnY + 6.0f, 2.5f, pal.accent);
+        }
+        if (tmPtr) {
+            const float fs = theme().metrics.fontSizeSmall;
+            const float tw = tmPtr->textWidth("CAP", fs);
+            const float lh = tmPtr->lineHeight(fs);
+            tmPtr->drawText(r, "CAP",
+                             m_capBtnX + (m_capBtnW - tw) * 0.5f,
+                             m_capBtnY + (m_capBtnH - lh) * 0.5f - lh * 0.14f,
+                             fs, tc);
+        }
+    }
 }
 
 // ─── Mouse events ──────────────────────────────────────────────────
@@ -764,6 +794,11 @@ bool TransportPanel::onMouseDown(MouseEvent& e) {
         if (m_onArrRecPressed) m_onArrRecPressed();
         return true;
     }
+    if (hitBtn(m_capBtnX, m_capBtnY, m_capBtnW, m_capBtnH, mx, my)) {
+        LOG_INFO("User", "transport CAP (Capture MIDI) button pressed");
+        if (m_onCaptureMidi) m_onCaptureMidi();
+        return true;
+    }
 
     // Route clicks on v2 children directly to them — they own gesture
     // state (capture + drag), we just find the right one and hand off.
@@ -835,6 +870,7 @@ bool TransportPanel::onMouseMove(MouseMoveEvent& e) {
     else if (hitBtn(m_audioBtnX, m_audioBtnY, m_audioBtnW, m_audioBtnH, mx, my)) m_hoveredBtn = 4;
     else if (hitBtn(m_linkBtnX, m_linkBtnY, m_linkBtnW, m_linkBtnH, mx, my)) m_hoveredBtn = 5;
     else if (hitBtn(m_velBtnX,  m_velBtnY,  m_velBtnW,  m_velBtnH,  mx, my)) m_hoveredBtn = 6;
+    else if (hitBtn(m_capBtnX,  m_capBtnY,  m_capBtnW,  m_capBtnH,  mx, my)) m_hoveredBtn = 7;
     return (m_hoveredBtn != prev);
 }
 

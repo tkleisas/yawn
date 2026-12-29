@@ -192,6 +192,7 @@ void App::openPreferencesDialog() {
     state.masterOversample = m_audioEngine.mixer().masterOversample();
     state.linkEnabled = m_audioEngine.linkManager().enabled();
     state.linkStartStopSync = m_audioEngine.linkManager().startStopSyncEnabled();
+    state.captureMidiShowDialog = m_settings.captureMidiShowDialog;
     m_preferencesDialog.open(state, &m_audioEngine, &m_midiEngine);
 }
 
@@ -370,7 +371,14 @@ void App::setupMenuBar() {
     m_menuBar.addMenu("View", {
         M::item("Session View",     [this]() { switchToView(ViewMode::Session); },     "Tab"),
         M::item("Arrangement View", [this]() { switchToView(ViewMode::Arrangement); }, "Tab"),
-        M::item("Toggle Mixer",     [this]() { m_showMixer = !m_showMixer; }, "M"),
+        M::item("Toggle Mixer",     [this]() {
+            m_showMixer = !m_showMixer;
+            if (m_contentGrid) m_contentGrid->setMixerCollapsed(!m_showMixer);
+        }, "M"),
+        M::item("Toggle Browser",   [this]() {
+            if (m_contentGrid)
+                m_contentGrid->setBrowserCollapsed(!m_contentGrid->isBrowserCollapsed());
+        }, "B"),
         M::item("Detail Panel",     [this]() {
             m_showDetailPanel = !m_showDetailPanel;
             if (m_showDetailPanel) {
@@ -388,6 +396,39 @@ void App::setupMenuBar() {
                 }
             }
         }, "D"),
+        M::separator(),
+        M::item("Layout: Default",  [this]() {
+            if (!m_contentGrid) return;
+            m_showMixer = true;
+            m_contentGrid->setBrowserCollapsed(false);
+            m_contentGrid->setMixerCollapsed(false);
+            m_contentGrid->setDividerRatios(
+                ui::fw2::ContentGrid::kDefaultHRatio,
+                ui::fw2::ContentGrid::kDefaultVTopRatio,
+                ui::fw2::ContentGrid::kDefaultVBotRatio);
+        }),
+        M::item("Layout: Compose",  [this]() {
+            if (!m_contentGrid) return;
+            m_showMixer = false;
+            m_contentGrid->setBrowserCollapsed(true);
+            m_contentGrid->setMixerCollapsed(true);
+        }),
+        M::item("Layout: Mix",      [this]() {
+            if (!m_contentGrid) return;
+            m_showMixer = true;
+            m_contentGrid->setBrowserCollapsed(true);
+            m_contentGrid->setMixerCollapsed(false);
+            m_contentGrid->setDividerRatios(0.42f, 0.74f, 0.78f);
+        }),
+        M::item("Layout: Perform",  [this]() {
+            switchToView(ViewMode::Session);
+            if (!m_contentGrid) return;
+            m_showMixer = true;
+            m_contentGrid->setBrowserCollapsed(false);
+            m_contentGrid->setMixerCollapsed(false);
+            m_contentGrid->setDividerRatios(0.72f, 0.74f, 0.80f);
+        }),
+        M::separator(),
         M::item("Reload Controller Scripts", [this]() {
             m_controllerManager.reloadScripts("");
         }),
@@ -640,6 +681,7 @@ void App::buildWidgetTree() {
             }
             m_settings.linkStartStopSync = s.linkStartStopSync;
             m_audioEngine.linkManager().enableStartStopSync(s.linkStartStopSync);
+            m_settings.captureMidiShowDialog = s.captureMidiShowDialog;
 
             // Apply the UI theme / font scale if either changed.
             if (s.fontScale != m_settings.fontScale || s.themeName != m_settings.themeName) {
@@ -785,11 +827,27 @@ void App::buildWidgetTree() {
     });
     m_generatorPanel->setVisible(false);
 
-    // Wire the 4-quadrant layout. ContentGrid and every panel including
-    // ArrangementPanel are fw2 now — panels plug in directly and the
-    // topLeft slot swaps between session and arrangement in setViewMode.
+    // Wire the decoupled collapsible dock layout and restore saved sizes.
     m_contentGrid->setChildren(m_sessionPanel, m_browserPanel,
                                m_mixerPanel, m_returnMasterPanel);
+    m_contentGrid->setDividerRatios(m_settings.panelHRatio,
+                                    m_settings.panelVTopRatio,
+                                    m_settings.panelVBotRatio);
+    m_showMixer = !m_settings.mixerCollapsed;
+    m_contentGrid->setBrowserCollapsed(m_settings.browserCollapsed);
+    m_contentGrid->setMixerCollapsed(m_settings.mixerCollapsed);
+    m_contentGrid->setOnLayoutChanged([this]() {
+        if (!m_contentGrid) return;
+        m_showMixer = !m_contentGrid->isMixerCollapsed();
+        m_settings.panelHRatio      = m_contentGrid->hDividerRatio();
+        m_settings.panelVTopRatio   = m_contentGrid->vTopDividerRatio();
+        m_settings.panelVBotRatio   = m_contentGrid->vBotDividerRatio();
+        m_settings.browserCollapsed = m_contentGrid->isBrowserCollapsed();
+        m_settings.mixerCollapsed   = m_contentGrid->isMixerCollapsed();
+    });
+    if (m_settings.detailPanelHeight >= 120.0f && m_settings.detailPanelHeight <= 600.0f) {
+        m_detailPanel->setPanelHeight(m_settings.detailPanelHeight);
+    }
     m_rootLayout->addChild(&m_menuBar);
     m_rootLayout->addChild(m_transportPanel);
     m_rootLayout->addChild(m_contentGrid);
@@ -1098,9 +1156,8 @@ void App::computeLayout() {
         m_detailPanel->setTrackLatencySamples(0, 48000.0);
     }
 
-    // ContentGrid manages session + mixer + browser + returns visibility.
-    m_mixerPanel->setVisible(m_showMixer);
-    m_returnMasterPanel->setVisible(m_showMixer);
+    // ContentGrid manages session + mixer + browser + returns visibility & collapse.
+    m_contentGrid->setMixerCollapsed(!m_showMixer);
     m_returnMasterPanel->setShowReturns(m_showReturns);
 
     Constraints c = Constraints::tight(static_cast<float>(w), static_cast<float>(h));

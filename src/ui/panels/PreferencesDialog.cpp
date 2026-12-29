@@ -108,6 +108,9 @@ void FwPreferencesDialog::configureStaticDropdowns() {
     m_linkStartStopCheckbox.setOnChange([this](CheckState s) {
         m_state.linkStartStopSync = (s == CheckState::On);
     });
+    m_captureDialogCheckbox.setOnChange([this](CheckState s) {
+        m_state.captureMidiShowDialog = (s == CheckState::On);
+    });
 
     // Defaults — launch / record quantize
     const Labels qmodes = {"None", "Beat", "Bar"};
@@ -328,6 +331,8 @@ void FwPreferencesDialog::syncDropdownsToState() {
                                ValueChangeSource::Programmatic);
     m_linkStartStopCheckbox.setChecked(m_state.linkStartStopSync,
                                         ValueChangeSource::Programmatic);
+    m_captureDialogCheckbox.setChecked(m_state.captureMidiShowDialog,
+                                       ValueChangeSource::Programmatic);
 
     // Quantize modes
     {
@@ -650,6 +655,12 @@ void FwPreferencesDialog::layoutAndRenderMidiTab(UIContext& ctx, Rect content) {
         placeAndRender(*cb, ctx, Rect{content.x, y, content.w, 22.0f});
         y += 26.0f;
     }
+
+    y += 12.0f;
+    tm.drawText(r, "Retrospective MIDI Capture", content.x,
+                y, textScale, ::yawn::ui::Theme::textSecondary);
+    y += textH + 8.0f;
+    placeAndRender(m_captureDialogCheckbox, ctx, Rect{content.x, y, content.w, 22.0f});
 }
 
 void FwPreferencesDialog::layoutAndRenderDefaultsTab(UIContext& ctx, Rect content) {
@@ -784,6 +795,7 @@ std::vector<Widget*> FwPreferencesDialog::visibleWidgets() {
         case 1:
             for (auto& cb : m_midiInputChecks)  out.push_back(cb.get());
             for (auto& cb : m_midiOutputChecks) out.push_back(cb.get());
+            out.push_back(&m_captureDialogCheckbox);
             break;
         case 2:
             out.push_back(&m_launchQDD);

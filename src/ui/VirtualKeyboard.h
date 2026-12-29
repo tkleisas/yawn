@@ -5,6 +5,7 @@
 // Z = octave down, X = octave up. Default octave = 3 (middle C region).
 
 #include "audio/AudioEngine.h"
+#include "midi/MidiMonitorBuffer.h"
 #include "midi/MidiTypes.h"
 #include <cstdint>
 #include <unordered_map>
@@ -34,6 +35,11 @@ public:
     bool isEnabled() const { return m_enabled; }
     void setEnabled(bool e) { m_enabled = e; }
     void toggle() { m_enabled = !m_enabled; }
+
+    void setMonitorBuffer(midi::MidiMonitorBuffer* buf) { m_monitor = buf; }
+    midi::MidiMonitorBuffer* monitorBuffer() const { return m_monitor; }
+    void setMonitorCapture(bool enabled) { m_monitorCapture = enabled; }
+    bool monitorCapture() const { return m_monitorCapture; }
 
     // Returns true if the key was consumed
     bool onKeyDown(SDL_Keycode key) {
@@ -67,6 +73,9 @@ public:
             m_velocity,
             0
         });
+        logMonitor(midi::MidiMonitorEntry::Type::NoteOn,
+                   static_cast<uint8_t>(note),
+                   midi::Convert::vel16to7(m_velocity));
         return true;
     }
 
@@ -89,6 +98,7 @@ public:
             0,
             0
         });
+        logMonitor(midi::MidiMonitorEntry::Type::NoteOff, note, 0);
         return true;
     }
 
@@ -103,6 +113,7 @@ public:
                 note,
                 0, 0
             });
+            logMonitor(midi::MidiMonitorEntry::Type::NoteOff, note, 0);
         }
         m_keyToNote.clear();
     }
@@ -130,7 +141,21 @@ private:
         m_keyMap[SDLK_P] = 16;  // E+1
     }
 
+    void logMonitor(midi::MidiMonitorEntry::Type type, uint8_t note, uint8_t vel7) {
+        if (!m_monitor || !m_monitorCapture || !m_monitor->enabled()) return;
+        midi::MidiMonitorEntry entry{};
+        entry.type      = type;
+        entry.channel   = 0;
+        entry.data1     = note;
+        entry.data2     = vel7;
+        entry.portIndex = midi::kVirtualKeyboardPort;
+        entry.timestamp = m_monitor->elapsedMs();
+        m_monitor->push(entry);
+    }
+
     audio::AudioEngine* m_engine = nullptr;
+    midi::MidiMonitorBuffer* m_monitor = nullptr;
+    bool m_monitorCapture = true;
     int m_targetTrack = 0;
     int m_octave = 3;  // C3 = MIDI note 36
     uint16_t m_velocity = midi::Convert::vel7to16(100); // ~80% velocity

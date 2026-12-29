@@ -207,6 +207,13 @@ public:
         m_onArrRecPressed = std::move(cb);
     }
 
+    // CAP — retrospective MIDI capture (Ableton Move style).
+    using CaptureMidiCallback = std::function<void()>;
+    void setOnCaptureMidi(CaptureMidiCallback cb) {
+        m_onCaptureMidi = std::move(cb);
+    }
+    void setHasCapturedMidi(bool has) { m_hasCapturedMidi = has; }
+
     // Virtual-keyboard note-velocity selector (a small selector left of
     // the LINK button). The panel owns the level; App wires this to
     // VirtualKeyboard::setVelocity. (Replaces the old MIDI-menu velocity
@@ -335,6 +342,7 @@ private:
     RecordPressedCallback m_onRecordPressed;
     AutoArmPressedCallback m_onAutoArmPressed;
     ArrRecPressedCallback m_onArrRecPressed;
+    CaptureMidiCallback   m_onCaptureMidi;
     VelocityChangedCallback m_onVelocityChanged;
 
     bool   m_transportPlaying     = false;
@@ -376,6 +384,8 @@ private:
     // ▸ARR — session→arrangement capture arm. Right of AUTO; renders red
     // when armed (m_arrRecArmed). Replaces the old REC▸ARR position-bar badge.
     float m_arrBtnX = 0, m_arrBtnY = 0, m_arrBtnW = 0, m_arrBtnH = 0;
+    float m_capBtnX = 0, m_capBtnY = 0, m_capBtnW = 0, m_capBtnH = 0;
+    bool  m_hasCapturedMidi = false;
 
     // BPM/TimeSig box positions — used by handleDoubleClick + MIDI-Learn
     // right-click hit-testing.

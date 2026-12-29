@@ -26,8 +26,11 @@
 #include "instruments/SubtractiveSynth.h"
 #include "instruments/WavetableSynth.h"
 #include "midi/MidiClip.h"
+#include "midi/MidiMonitorBuffer.h"
 #include "midi/MidiTypes.h"
+#include "ui/framework/v2/ContentGrid.h"
 #include "ui/framework/v2/ContextMenu.h"
+#include "ui/panels/MidiMonitorLayout.h"
 #include "ui/panels/PianoRollPanel.h"
 #include "ui/framework/v2/DeviceWidget.h"
 #include "ui/framework/v2/GroupedKnobBody.h"
@@ -792,4 +795,126 @@ TEST_F(UiCohesionHarness, BokontepPiano_IdleSleepAndChordPerformance) {
                 idleCpuPct, activeCpuPct);
     EXPECT_GT(peak, 0.01f);
     EXPECT_LT(idleCpuPct, 1.0);
+}
+
+// ─── 16. MIDI Monitor exact toggle bounds & wrapping ────────────────
+
+TEST_F(UiCohesionHarness, MidiMonitor_ExactToggleBoundsAndWrapping) {
+    MidiMonitorLayout layout;
+    layout.compute(nullptr, 10.0f, 30.0f, 300.0f);
+
+    EXPECT_TRUE(layout.valid);
+    EXPECT_GT(layout.clockToggle.w, 20.0f);
+    EXPECT_GT(layout.sysexToggle.w, 20.0f);
+    EXPECT_GT(layout.rtToggle.w,    20.0f);
+    EXPECT_GT(layout.vkbdToggle.w,  20.0f);
+    EXPECT_GT(layout.pauseBtn.w,    20.0f);
+    EXPECT_GT(layout.clearBtn.w,    20.0f);
+    EXPECT_GT(layout.autoBtn.w,     20.0f);
+
+    auto noOverlap = [](const Rect& a, const Rect& b) {
+        return (a.x + a.w <= b.x) || (b.x + b.w <= a.x) ||
+               (a.y + a.h <= b.y) || (b.y + b.h <= a.y);
+    };
+    EXPECT_TRUE(noOverlap(layout.clockToggle, layout.sysexToggle));
+    EXPECT_TRUE(noOverlap(layout.sysexToggle, layout.rtToggle));
+    EXPECT_TRUE(noOverlap(layout.rtToggle,    layout.vkbdToggle));
+    EXPECT_TRUE(noOverlap(layout.pauseBtn,    layout.clearBtn));
+    EXPECT_TRUE(noOverlap(layout.clearBtn,    layout.autoBtn));
+
+    // Exact hit-testing inside each toggle rect, and no bleed just outside
+    EXPECT_TRUE(MidiMonitorLayout::hit(layout.clockToggle,
+        layout.clockToggle.x + 1.0f, layout.clockToggle.y + 1.0f));
+    EXPECT_FALSE(MidiMonitorLayout::hit(layout.clockToggle,
+        layout.clockToggle.x + layout.clockToggle.w + 1.0f, layout.clockToggle.y + 1.0f));
+    EXPECT_TRUE(MidiMonitorLayout::hit(layout.vkbdToggle,
+        layout.vkbdToggle.x + layout.vkbdToggle.w * 0.5f,
+        layout.vkbdToggle.y + layout.vkbdToggle.h * 0.5f));
+
+    // Narrow panel wraps later filter pills onto a second row cleanly
+    MidiMonitorLayout narrow;
+    narrow.compute(nullptr, 0.0f, 0.0f, 160.0f);
+    EXPECT_GT(narrow.vkbdToggle.y, narrow.clockToggle.y);
+    EXPECT_TRUE(noOverlap(narrow.clockToggle, narrow.vkbdToggle));
+    EXPECT_GE(narrow.listY, narrow.vkbdToggle.y + narrow.vkbdToggle.h);
+}
+
+// ─── 17. ContentGrid decoupled dividers, collapse strips & capture ──
+
+TEST_F(UiCohesionHarness, ContentGrid_DecoupledDividersCollapseAndCapture) {
+    struct DummyPane : Widget {
+        Size onMeasure(Constraints c, UIContext&) override { return c.constrain({0, 0}); }
+    };
+    DummyPane tl, tr, bl, br;
+    ContentGrid grid;
+    grid.setChildren(&tl, &tr, &bl, &br);
+    grid.setDividerRatios(0.60f, 0.70f, 0.80f);
+    grid.layout({0.0f, 0.0f, 1000.0f, 600.0f}, ctx);
+
+    const float initVTop = grid.vTopDivX();
+    const float initVBot = grid.vBotDivX();
+    EXPECT_NEAR(initVTop, 700.0f, 1.0f);
+    EXPECT_NEAR(initVBot, 800.0f, 1.0f);
+
+    // 1. Drag top vertical divider left by 100px -> vTop moves, vBot stays untouched!
+    MouseEvent downTop{};
+    downTop.x = initVTop + 2.0f;
+    downTop.y = 100.0f;
+    downTop.button = MouseButton::Left;
+    EXPECT_TRUE(grid.dispatchMouseDown(downTop));
+    EXPECT_EQ(Widget::capturedWidget(), &grid);
+
+    MouseMoveEvent dragTop{};
+    dragTop.x = initVTop - 98.0f;
+    dragTop.y = 100.0f;
+    EXPECT_TRUE(grid.dispatchMouseMove(dragTop));
+    EXPECT_NEAR(grid.vTopDivX(), 600.0f, 2.0f);
+    EXPECT_NEAR(grid.vBotDivX(), 800.0f, 1.0f);
+
+    MouseEvent upTop = downTop;
+    upTop.x = dragTop.x;
+    EXPECT_TRUE(grid.dispatchMouseUp(upTop));
+    EXPECT_EQ(Widget::capturedWidget(), nullptr);
+    EXPECT_FALSE(grid.isDraggingDivider());
+
+    // 2. Double-click top vertical divider resets to kDefaultVTopRatio
+    MouseEvent dblTop{};
+    dblTop.x = grid.vTopDivX() + 2.0f;
+    dblTop.y = 100.0f;
+    dblTop.button = MouseButton::Left;
+    dblTop.clickCount = 2;
+    EXPECT_TRUE(grid.dispatchMouseDown(dblTop));
+    EXPECT_NEAR(grid.vTopDividerRatio(), ContentGrid::kDefaultVTopRatio, 1e-4f);
+
+    // 3. Collapse Browser -> topLeft expands, clicking restore strip re-expands Browser
+    grid.setBrowserCollapsed(true);
+    EXPECT_TRUE(grid.isBrowserCollapsed());
+    EXPECT_FALSE(tr.isVisible());
+    EXPECT_GT(tl.bounds().w, 950.0f);
+
+    const Rect brRect = grid.browserRestoreRect();
+    MouseEvent clickBr{};
+    clickBr.x = brRect.x + brRect.w * 0.5f;
+    clickBr.y = brRect.y + brRect.h * 0.5f;
+    clickBr.button = MouseButton::Left;
+    EXPECT_TRUE(grid.dispatchMouseDown(clickBr));
+    EXPECT_FALSE(grid.isBrowserCollapsed());
+    EXPECT_TRUE(tr.isVisible());
+
+    // 4. Collapse Mixer -> top row takes full height minus restore bar, click restores
+    grid.setMixerCollapsed(true);
+    EXPECT_TRUE(grid.isMixerCollapsed());
+    EXPECT_FALSE(bl.isVisible());
+    EXPECT_FALSE(br.isVisible());
+    EXPECT_GT(tl.bounds().h, 570.0f);
+
+    const Rect mrRect = grid.mixerRestoreRect();
+    MouseEvent clickMr{};
+    clickMr.x = mrRect.x + mrRect.w * 0.5f;
+    clickMr.y = mrRect.y + mrRect.h * 0.5f;
+    clickMr.button = MouseButton::Left;
+    EXPECT_TRUE(grid.dispatchMouseDown(clickMr));
+    EXPECT_FALSE(grid.isMixerCollapsed());
+    EXPECT_TRUE(bl.isVisible());
+    EXPECT_TRUE(br.isVisible());
 }

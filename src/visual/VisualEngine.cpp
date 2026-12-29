@@ -13,6 +13,8 @@
 #include "audio/Mixer.h"
 #include "core/Constants.h"
 #include "stb_image.h"   // static-image visual sources (setLayerImage)
+#include "stb_image_write.h" // disk-cached 3D model thumbnails
+#include "util/AppSettings.h"
 
 #include <vector>
 #include <fstream>
@@ -103,12 +105,34 @@ void VisualEngine::renderThreadLoop() {
             tick(seconds, beats, playing);
         }
 
-        // Pace: finish-on-time + a bounded catch-up so we can never
-        // spiral when a burst of GL work lands materially late.
+        // Process any pending interactive 3D browser preview (highest priority)
+        // and at most one background row thumbnail per loop iteration.
+        processPendingModelPreview();
+        processPendingModelThumbnail();
+
+        // Pace: wake immediately if a GL job, preview, or thumbnail request arrives,
+        // otherwise sleep until the next 60 Hz frame boundary.
         next += frameBudget;
         auto now = clk::now();
         if (now > next + frameBudget) next = now + frameBudget;
-        std::this_thread::sleep_until(next);
+        {
+            std::unique_lock<std::mutex> lk(m_queueMutex);
+            m_queueCv.wait_until(lk, next, [this] {
+                if (!m_glQueue.empty() || !m_threadRun.load(std::memory_order_acquire))
+                    return true;
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+                {
+                    std::lock_guard<std::mutex> plk(m_previewMutex);
+                    if (m_previewReq.dirty) return true;
+                }
+                {
+                    std::lock_guard<std::mutex> tlk(m_thumbMutex);
+                    if (!m_thumbPending.empty()) return true;
+                }
+#endif
+                return false;
+            });
+        }
     }
 
     LOG_INFO("Visual", "render thread loop ended");
@@ -460,9 +484,25 @@ void VisualEngine::shutdown() {
         }
         if (m_audioTex) { glDeleteTextures(1, &m_audioTex); m_audioTex = 0; }
 #if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
-        for (auto& [p, tex] : m_thumbCache) if (tex) glDeleteTextures(1, &tex);
-        m_thumbCache.clear();
-        if (m_thumbRenderer) { m_thumbRenderer->clear(); m_thumbRenderer.reset(); }
+        {
+            std::lock_guard<std::mutex> tlk(m_thumbMutex);
+            for (auto& [p, tex] : m_thumbCache) if (tex) glDeleteTextures(1, &tex);
+            m_thumbCache.clear();
+            m_thumbPending.clear();
+            m_thumbQueued.clear();
+        }
+        if (m_thumbRenderer)   { m_thumbRenderer->clear();   m_thumbRenderer.reset(); }
+        if (m_previewRenderer) { m_previewRenderer->clear(); m_previewRenderer.reset(); }
+        m_previewModelCache.clear();
+        m_previewLru.clear();
+        m_previewCacheBytes = 0;
+        m_previewPath.clear();
+        {
+            std::lock_guard<std::mutex> plk(m_previewMutex);
+            m_previewReadyPath.clear();
+            m_previewReadyTex = 0;
+            m_previewReq.dirty = false;
+        }
 #endif
     }
     if (m_outputContext) {
@@ -1520,6 +1560,89 @@ std::string VisualEngine::layerAnimationName(int track, int index) const {
     return {};
 }
 
+namespace {
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+std::filesystem::path modelThumbDiskCachePath(const std::string& modelPath) {
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&](const void* data, size_t len) {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < len; ++i) {
+            h ^= bytes[i];
+            h *= 1099511628211ull;
+        }
+    };
+    mix(modelPath.data(), modelPath.size());
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(modelPath, ec);
+    if (!ec) mix(&sz, sizeof(sz));
+    const auto mt = std::filesystem::last_write_time(modelPath, ec);
+    if (!ec) {
+        const auto ticks = mt.time_since_epoch().count();
+        mix(&ticks, sizeof(ticks));
+    }
+    char hex[24];
+    std::snprintf(hex, sizeof(hex), "%016llx.png",
+                  static_cast<unsigned long long>(h));
+    auto dir = util::AppSettings::settingsPath().parent_path() / "cache" / "model_thumbs";
+    std::filesystem::create_directories(dir, ec);
+    return dir / hex;
+}
+
+size_t estimateModelBytes(const M3DModel& m) {
+    size_t total = 0;
+    for (int i = 0; i < m.meshCount(); ++i) {
+        const auto& mesh = m.mesh(i);
+        total += mesh.vertices.size() * sizeof(M3DVertex);
+        total += mesh.indices.size() * sizeof(uint32_t);
+    }
+    for (int i = 0; i < m.textureCount(); ++i) {
+        total += m.texture(i).rgba.size();
+    }
+    return std::max<size_t>(total, 4096);
+}
+#endif
+} // namespace
+
+void VisualEngine::requestModelThumbnail(const std::string& resolvedPath) {
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+    if (resolvedPath.empty()) return;
+    bool notify = false;
+    {
+        std::lock_guard<std::mutex> lk(m_thumbMutex);
+        if (m_thumbCache.find(resolvedPath) != m_thumbCache.end() ||
+            m_thumbQueued.find(resolvedPath) != m_thumbQueued.end()) {
+            return;
+        }
+        m_thumbQueued.insert(resolvedPath);
+        m_thumbPending.push_back(resolvedPath);
+        notify = true;
+    }
+    if (notify) m_queueCv.notify_all();
+#else
+    (void)resolvedPath;
+#endif
+}
+
+void VisualEngine::processPendingModelThumbnail() {
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lk(m_thumbMutex);
+        if (m_thumbPending.empty()) return;
+        path = std::move(m_thumbPending.front());
+        m_thumbPending.pop_front();
+    }
+    {
+        std::lock_guard<std::recursive_mutex> gl(m_glMutex);
+        ensureModelThumbnailImpl(path);
+    }
+    {
+        std::lock_guard<std::mutex> lk(m_thumbMutex);
+        m_thumbQueued.erase(path);
+    }
+#endif
+}
+
 GLuint VisualEngine::ensureModelThumbnail(const std::string& path) {
     return execOnRenderThread([this, &path] {
         return ensureModelThumbnailImpl(path);
@@ -1529,21 +1652,53 @@ GLuint VisualEngine::ensureModelThumbnail(const std::string& path) {
 GLuint VisualEngine::ensureModelThumbnailImpl(const std::string& path) {
 #if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
     if (path.empty() || !m_outputWindow || !m_outputContext) return 0;
-    auto it = m_thumbCache.find(path);
-    if (it != m_thumbCache.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lk(m_thumbMutex);
+        auto it = m_thumbCache.find(path);
+        if (it != m_thumbCache.end()) return it->second;
+    }
 
     ContextScope scope(m_outputWindow, m_outputContext);
 
+    // 1. Fast path: load cached PNG from disk (<1 ms, zero .glb parsing).
+    const auto cacheFile = modelThumbDiskCachePath(path);
+    {
+        int w = 0, h = 0, comp = 0;
+        if (unsigned char* px = stbi_load(cacheFile.string().c_str(), &w, &h, &comp, 4)) {
+            GLuint dstTex = 0;
+            glGenTextures(1, &dstTex);
+            glBindTexture(GL_TEXTURE_2D, dstTex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, px);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glFlush();
+            stbi_image_free(px);
+            std::lock_guard<std::mutex> lk(m_thumbMutex);
+            m_thumbCache[path] = dstTex;
+            return dstTex;
+        }
+    }
+
+    // 2. Cache miss: render the model once and persist PNG to disk.
     if (!m_thumbRenderer) {
         m_thumbRenderer = std::make_unique<M3DRenderer>();
         if (!m_thumbRenderer->init()) {
             m_thumbRenderer.reset();
+            std::lock_guard<std::mutex> lk(m_thumbMutex);
             m_thumbCache[path] = 0;
             return 0;
         }
     }
     M3DModel cpu;
-    if (!cpu.load(path)) { m_thumbCache[path] = 0; return 0; }
+    if (!cpu.load(path)) {
+        std::lock_guard<std::mutex> lk(m_thumbMutex);
+        m_thumbCache[path] = 0;
+        return 0;
+    }
     m_thumbRenderer->setModel(cpu);
     m_thumbRenderer->beginFrame(0.0f, M3DCamera{});   // auto-frame the model
     m_thumbRenderer->drawInstance(M3DInstance{});
@@ -1574,12 +1729,24 @@ GLuint VisualEngine::ensureModelThumbnailImpl(const std::string& path) {
     glBlitFramebuffer(0, 0, M3DRenderer::kWidth, M3DRenderer::kHeight,
                       0, kThumbH, kThumbW, 0,
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
+
+    // Read back the downscaled top-down RGBA8 image and save to disk cache.
+    std::vector<uint8_t> pngBuf(static_cast<size_t>(kThumbW) * kThumbH * 4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, dstFbo);
+    glReadPixels(0, 0, kThumbW, kThumbH, GL_RGBA, GL_UNSIGNED_BYTE, pngBuf.data());
+    stbi_write_png(cacheFile.string().c_str(), kThumbW, kThumbH, 4,
+                   pngBuf.data(), kThumbW * 4);
+
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &srcFbo);
     glDeleteFramebuffers(1, &dstFbo);
+    glFlush();
 
-    m_thumbCache[path] = dstTex;
+    {
+        std::lock_guard<std::mutex> lk(m_thumbMutex);
+        m_thumbCache[path] = dstTex;
+    }
     return dstTex;
 #else
     (void)path;
@@ -1589,10 +1756,137 @@ GLuint VisualEngine::ensureModelThumbnailImpl(const std::string& path) {
 
 GLuint VisualEngine::cachedModelThumbnail(const std::string& path) const {
 #if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+    std::lock_guard<std::mutex> lk(m_thumbMutex);
     auto it = m_thumbCache.find(path);
     return (it != m_thumbCache.end()) ? it->second : 0;
 #else
     (void)path;
+    return 0;
+#endif
+}
+
+void VisualEngine::requestModelPreview(const std::string& resolvedPath,
+                                       float yawDeg, float pitchDeg,
+                                       float zoom, float animTime) {
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+    {
+        std::lock_guard<std::mutex> lk(m_previewMutex);
+        m_previewReq.path     = resolvedPath;
+        m_previewReq.yawDeg   = yawDeg;
+        m_previewReq.pitchDeg = pitchDeg;
+        m_previewReq.zoom     = zoom;
+        m_previewReq.animTime = animTime;
+        m_previewReq.dirty    = true;
+    }
+    m_queueCv.notify_all();
+#else
+    (void)resolvedPath; (void)yawDeg; (void)pitchDeg; (void)zoom; (void)animTime;
+#endif
+}
+
+void VisualEngine::processPendingModelPreview() {
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+    PreviewRequest req;
+    {
+        std::lock_guard<std::mutex> lk(m_previewMutex);
+        if (!m_previewReq.dirty) return;
+        req = m_previewReq;
+        m_previewReq.dirty = false;
+    }
+
+    if (req.path.empty() || !m_outputWindow || !m_outputContext) {
+        std::lock_guard<std::mutex> lk(m_previewMutex);
+        m_previewReadyPath.clear();
+        m_previewReadyTex = 0;
+        return;
+    }
+
+    std::lock_guard<std::recursive_mutex> gl(m_glMutex);
+    ContextScope scope(m_outputWindow, m_outputContext);
+
+    if (!m_previewRenderer) {
+        m_previewRenderer = std::make_unique<M3DRenderer>();
+        if (!m_previewRenderer->init()) {
+            m_previewRenderer.reset();
+            std::lock_guard<std::mutex> lk(m_previewMutex);
+            m_previewReadyPath.clear();
+            m_previewReadyTex = 0;
+            return;
+        }
+    }
+
+    if (req.path != m_previewPath) {
+        // Invalidate displayed texture immediately while switching models so
+        // the UI never displays the previous model under the new selection.
+        {
+            std::lock_guard<std::mutex> lk(m_previewMutex);
+            m_previewReadyPath.clear();
+            m_previewReadyTex = 0;
+        }
+
+        auto it = m_previewModelCache.find(req.path);
+        if (it == m_previewModelCache.end()) {
+            M3DModel cpu;
+            if (!cpu.load(req.path)) {
+                m_previewPath = req.path;
+                return;
+            }
+            const size_t bytes = estimateModelBytes(cpu);
+            // Evict least-recently-used models to respect both count and memory budgets.
+            while (!m_previewLru.empty() &&
+                   (m_previewModelCache.size() >= kPreviewCacheMaxModels ||
+                    m_previewCacheBytes + bytes > kPreviewCacheMaxBytes)) {
+                const std::string victim = m_previewLru.back();
+                m_previewLru.pop_back();
+                auto vit = m_previewModelCache.find(victim);
+                if (vit != m_previewModelCache.end()) {
+                    m_previewCacheBytes -= std::min(m_previewCacheBytes, vit->second.bytes);
+                    m_previewModelCache.erase(vit);
+                }
+            }
+            m_previewLru.push_front(req.path);
+            m_previewCacheBytes += bytes;
+            it = m_previewModelCache.emplace(
+                req.path, CachedPreviewModel{std::move(cpu), bytes, m_previewLru.begin()}).first;
+        } else {
+            // Touch LRU on hit
+            m_previewLru.splice(m_previewLru.begin(), m_previewLru, it->second.lruIt);
+        }
+        m_previewRenderer->setModel(it->second.model);
+        m_previewPath = req.path;
+    }
+
+    if (!m_previewRenderer->hasModel()) {
+        return;
+    }
+
+    M3DInstance inst{};
+    inst.rotationDeg[0] = req.pitchDeg;
+    inst.rotationDeg[1] = req.yawDeg;
+    inst.scale          = std::clamp(req.zoom, 0.35f, 2.5f);
+    m_previewRenderer->beginFrame(req.animTime, M3DCamera{});
+    m_previewRenderer->drawInstance(inst);
+    m_previewRenderer->endFrame();
+    // Flush shared-context commands so the main UI GL context sees the fresh frame.
+    glFlush();
+
+    const GLuint tex = m_previewRenderer->colorTexture();
+    {
+        std::lock_guard<std::mutex> lk(m_previewMutex);
+        m_previewReadyPath = req.path;
+        m_previewReadyTex  = tex;
+    }
+#endif
+}
+
+GLuint VisualEngine::cachedModelPreviewTexture(const std::string& expectedPath) const {
+#if defined(YAWN_HAS_MODEL3D) && YAWN_HAS_MODEL3D
+    std::lock_guard<std::mutex> lk(m_previewMutex);
+    if (expectedPath.empty() || m_previewReadyPath != expectedPath)
+        return 0;
+    return m_previewReadyTex;
+#else
+    (void)expectedPath;
     return 0;
 #endif
 }
