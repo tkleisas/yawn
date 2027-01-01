@@ -62,32 +62,17 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Container-only: the ubuntu:22.04 image ships CMake 3.22, but the
-      # project needs 3.24+ (the $<LINK_LIBRARY:WHOLE_ARCHIVE,…> generator
-      # expression that keeps NAM's static lib alive). Kitware's jammy apt
-      # repo is the wired-in route. Their key URL rotates (kitware-current
-      # 404'd after the June-2026 key rotation — wget exits 8 on a 404
-      # under sh -e), so the key is mirrored: fetched from the live URL
-      # when it works, otherwise the hash-pinned copy in the deps release.
-      # The .asc IS the (armored) fingerprint carrier — key IDs embedded —
-      # and apt only checks the repo signature against whatever key this
-      # file holds, so a mismatch surfaces at apt-get update, not silently.
+      # Container-only: ubuntu:22.04 ships CMake 3.22, but the project needs
+      # 3.24+ ($<LINK_LIBRARY:WHOLE_ARCHIVE,...>). Install the official Kitware
+      # PyPI wheel via pip instead of apt.kitware.com so annual GPG key
+      # rotations can never break releases.
       - name: Install CMake ≥ 3.24 (Linux container)
         if: runner.os == 'Linux'
         run: |
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
-          apt-get install -y ca-certificates gnupg wget curl xz-utils python3-pip
-          url='https://github.com/tkleisas/yawn/releases/download/deps/kitware-2026.asc'
-          sha256='801bc629e356c3c96f184351272914222ce427777400fa7d1baed3ab180b3e3b'
-          curl -L -f -sS -o /tmp/kitware.asc "$url"
-          echo "$sha256  /tmp/kitware.asc" | sha256sum -c - >/dev/null || {
-            echo "Kitware key sha256 mismatch — mirror tampered or URL wrong"; exit 1; }
-          gpg --dearmor < /tmp/kitware.asc > /usr/share/keyrings/kitware.gpg
-          echo "deb [signed-by=/usr/share/keyrings/kitware.gpg] https://apt.kitware.com/ubuntu/ jammy main" \
-            > /etc/apt/sources.list.d/kitware.list
-          apt-get update
-          apt-get install -y cmake pkg-config
+          apt-get install -y ca-certificates wget curl xz-utils pkg-config python3-pip
+          python3 -m pip install --no-cache-dir 'cmake>=3.24,<4'
           cmake --version | head -1
 
       # sudo doesn't exist in the bare ubuntu:22.04 container image.

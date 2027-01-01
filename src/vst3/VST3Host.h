@@ -20,6 +20,9 @@
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 
 #include "util/RingBuffer.h"
+#ifdef YAWN_HAS_ARA
+#include "vst3/ARAHost.h"
+#endif
 
 #include <memory>
 #include <string>
@@ -139,6 +142,11 @@ public:
     // Editor view (returns nullptr if plugin has no editor)
     Steinberg::IPtr<Steinberg::IPlugView> createView() const;
 
+#ifdef YAWN_HAS_ARA
+    ARAHost* araHost() const { return m_araHost.get(); }
+    bool isARABound() const { return m_araHost && m_araHost->isBound(); }
+#endif
+
 private:
     bool initBusInfo();
     bool connectComponents();
@@ -154,6 +162,9 @@ private:
     bool m_isInstrument = false;
     bool m_isActive = false;
     bool m_isProcessing = false;
+#ifdef YAWN_HAS_ARA
+    std::unique_ptr<ARAHost> m_araHost;
+#endif
 
     int m_numInputChannels = 0;
     int m_numOutputChannels = 2;

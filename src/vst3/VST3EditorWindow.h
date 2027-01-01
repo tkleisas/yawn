@@ -55,6 +55,7 @@ private:
 
     VST3PluginInstance* m_instance = nullptr;
     bool m_initialStateSent = false;
+    std::vector<std::string> m_tempAraFiles;
 
 #ifdef _WIN32
     HANDLE m_process = nullptr;

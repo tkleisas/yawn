@@ -53,7 +53,7 @@ The [full feature list lives in **docs/features.md**](docs/features.md) — the 
 - **Auto-Sampler** — Build a Multisampler from any MIDI source (incl. WASAPI loopback on Windows — no VB-CABLE)
 - **MIDI** — 16-bit velocity / 32-bit CC internals, MPE, per-note pitch bend, 8 MIDI effects, MIDI Learn, **Retrospective MIDI Capture** (Ableton Move-style `CAP` / `Ctrl+Shift+C` with idle-gap splitting, 3 alternative BPM choices, live piano-roll preview & audition, or instant mode), upgraded **MIDI Monitor** (Virtual Keyboard capture toggle, activity LED), ~2,600-loop factory library, **sessionless RTP-MIDI input** (UDP 5004, Volna controller integration; member-channel MPE bends become per-note bend; override with `YAWN_RTP_MIDI_PORT`)
 - **Stem separation (Demucs v4)** & **Audio→MIDI (Basic Pitch)** — ONNX-Runtime audio analysis; the stem model ships bundled in releases
-- **VST3 hosting** — Process-isolated plugin editors (Windows HWND + Linux X11 embed), parameter sync, state persistence
+- **VST3 & ARA2 hosting** — Process-isolated plugin editors (Windows HWND + Linux X11 embed), parameter sync, state persistence, and **ARA2** clip access + out-of-process `ARASTATE` pipe bridge for vocal/pitch editors ([docs/ara2.md](docs/ara2.md))
 - **Session + Arrangement views** — Clip grid with scenes & follow actions; linear timeline with automation lanes, loop range, waveform display
 - **Automation & modulation** — Breakpoint envelopes (Read/Touch/Latch), per-track LFOs with named-target picker (incl. visual params)
 - **Ableton Link** — Drift-free LAN beat/tempo sync with Live, Logic, Bitwig, iOS apps

@@ -1459,6 +1459,57 @@ void App::startPresetGeneration(float alienRatio, bool selectedDeviceOnly) {
 }
 
 #ifdef YAWN_HAS_VST3
+#ifdef YAWN_HAS_ARA
+void App::syncARAEffectWithTrack(vst3::VST3Effect* fx, int trackIndex) {
+    if (!fx || !fx->isARABound()) return;
+    if (trackIndex < 0 || trackIndex >= m_project.numTracks()) return;
+
+    const auto& track = m_project.track(trackIndex);
+    const double bpm = std::max(20.0, m_audioEngine.transport().bpm());
+    const double secPerBeat = 60.0 / bpm;
+    const double sr = m_audioEngine.sampleRate();
+
+    std::vector<vst3::ARAClipDescriptor> clips;
+    for (size_t i = 0; i < track.arrangementClips.size(); ++i) {
+        const auto& ac = track.arrangementClips[i];
+        if (ac.type != ArrangementClip::Type::Audio || !ac.audioBuffer) continue;
+        vst3::ARAClipDescriptor desc;
+        desc.persistentID = "track_" + std::to_string(trackIndex) + "_arr_" + std::to_string(i);
+        desc.name = ac.name.empty() ? ("Clip " + std::to_string(i + 1)) : ac.name;
+        desc.buffer = ac.audioBuffer;
+        desc.sourceSampleRate = sr;
+        desc.startInPlaybackSec = ac.startBeat * secPerBeat;
+        desc.durationInPlaybackSec = ac.lengthBeats * secPerBeat;
+        desc.startInSourceSec = ac.offsetBeats * secPerBeat;
+        clips.push_back(std::move(desc));
+    }
+
+    // Fallback: if no arrangement clips yet, expose the first audio session clip at t=0
+    if (clips.empty()) {
+        for (int s = 0; s < m_project.numScenes(); ++s) {
+            const auto* slot = m_project.getSlot(trackIndex, s);
+            if (slot && slot->audioClip && slot->audioClip->buffer) {
+                vst3::ARAClipDescriptor desc;
+                desc.persistentID = "track_" + std::to_string(trackIndex) + "_slot_" + std::to_string(s);
+                desc.name = slot->audioClip->name.empty() ? "Session Clip" : slot->audioClip->name;
+                desc.buffer = slot->audioClip->buffer;
+                desc.sourceSampleRate = sr;
+                desc.startInPlaybackSec = 0.0;
+                desc.durationInPlaybackSec =
+                    static_cast<double>(slot->audioClip->buffer->numFrames()) / std::max(1.0, sr);
+                desc.startInSourceSec = 0.0;
+                clips.push_back(std::move(desc));
+                break;
+            }
+        }
+    }
+
+    if (!clips.empty()) {
+        fx->syncARAClips(clips, bpm);
+    }
+}
+#endif
+
 void App::openVST3Editor(vst3::VST3PluginInstance* instance,
                          const std::string& modulePath,
                          const std::string& classID,

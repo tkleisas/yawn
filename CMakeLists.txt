@@ -486,6 +486,7 @@ if(YAWN_VST3)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/vst3/VST3Instrument.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/vst3/VST3Effect.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/vst3/VST3EditorWindow.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/vst3/ARAHost.cpp
     )
 endif()
 # 3D model loader (tinygltf single-TU impl). No GL deps — safe for
@@ -544,6 +545,28 @@ target_link_libraries(yawn_core PUBLIC
 if(YAWN_VST3)
     target_link_libraries(yawn_core PUBLIC vst3_hosting)
     target_compile_definitions(yawn_core PUBLIC YAWN_HAS_VST3=1)
+
+    option(YAWN_ARA "Enable ARA2 hosting for VST3 plugins" ON)
+    if(YAWN_ARA)
+        set(_DEFAULT_YAWN_ARA_SDK "${CMAKE_CURRENT_SOURCE_DIR}/../BokontepVSingerVST/build/_deps/ara_sdk-src")
+        if(NOT EXISTS "${_DEFAULT_YAWN_ARA_SDK}/ARA_API/ARAInterface.h")
+            set(_DEFAULT_YAWN_ARA_SDK "")
+        endif()
+        set(YAWN_ARA_SDK_DIR "${_DEFAULT_YAWN_ARA_SDK}" CACHE PATH "Path to Celemony ARA_SDK")
+        if(NOT YAWN_ARA_SDK_DIR OR NOT EXISTS "${YAWN_ARA_SDK_DIR}/ARA_API/ARAInterface.h")
+            FetchContent_Declare(
+                yawn_ara_sdk
+                GIT_REPOSITORY https://github.com/Celemony/ARA_SDK.git
+                GIT_TAG releases/2.2.0
+                GIT_SHALLOW TRUE
+            )
+            FetchContent_MakeAvailable(yawn_ara_sdk)
+            set(YAWN_ARA_SDK_DIR "${yawn_ara_sdk_SOURCE_DIR}")
+        endif()
+        message(STATUS "YAWN: ARA2 hosting enabled (ARA_SDK = ${YAWN_ARA_SDK_DIR})")
+        target_include_directories(yawn_core PUBLIC "${YAWN_ARA_SDK_DIR}")
+        target_compile_definitions(yawn_core PUBLIC YAWN_HAS_ARA=1)
+    endif()
 endif()
 
 # NAM (Neural Amp Modeler) link — only when YAWN_HAS_NAM resolved.
@@ -794,12 +817,21 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 
 # VST3 editor host — separate process to isolate plugin UI from SDL
 if(YAWN_VST3 AND (WIN32 OR (UNIX AND NOT APPLE)))
-    add_executable(yawn_vst3_host src/vst3/VST3EditorHost.cpp)
+    set(_YAWN_EDITOR_HOST_SOURCES src/vst3/VST3EditorHost.cpp)
+    if(YAWN_ARA)
+        list(APPEND _YAWN_EDITOR_HOST_SOURCES src/vst3/ARAHost.cpp)
+    endif()
+    add_executable(yawn_vst3_host ${_YAWN_EDITOR_HOST_SOURCES})
     # This process loads third-party plugin UI code — it needs the
     # same warning gate as everything else (it previously escaped it).
     yawn_set_warnings(yawn_vst3_host)
+    target_include_directories(yawn_vst3_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(yawn_vst3_host PRIVATE vst3_hosting)
     target_compile_definitions(yawn_vst3_host PRIVATE YAWN_HAS_VST3=1)
+    if(YAWN_ARA)
+        target_include_directories(yawn_vst3_host PRIVATE "${YAWN_ARA_SDK_DIR}")
+        target_compile_definitions(yawn_vst3_host PRIVATE YAWN_HAS_ARA=1)
+    endif()
     set_target_properties(yawn_vst3_host PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
     )

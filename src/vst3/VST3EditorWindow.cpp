@@ -4,6 +4,9 @@
 #include "vst3/VST3Host.h"
 #include "util/Logger.h"
 
+#include <cstdio>
+#include <filesystem>
+
 #ifdef _WIN32
 #include <shlwapi.h>
 #pragma comment(lib, "shlwapi.lib")
@@ -151,6 +154,11 @@ void VST3EditorWindow::close() {
     }
     m_readBuffer.clear();
     m_initialStateSent = false;
+    for (const auto& f : m_tempAraFiles) {
+        std::error_code ec;
+        std::filesystem::remove(f, ec);
+    }
+    m_tempAraFiles.clear();
     m_instance = nullptr;
 }
 
@@ -322,6 +330,11 @@ void VST3EditorWindow::close() {
     if (m_pipeWrite >= 0) { ::close(m_pipeWrite); m_pipeWrite = -1; }
     m_readBuffer.clear();
     m_initialStateSent = false;
+    for (const auto& f : m_tempAraFiles) {
+        std::error_code ec;
+        std::filesystem::remove(f, ec);
+    }
+    m_tempAraFiles.clear();
     m_instance = nullptr;
 }
 
@@ -427,6 +440,40 @@ void VST3EditorWindow::sendInitialState() {
         LOG_INFO("VST3", "Sending initial controller state (%zu bytes)", controllerState.size());
         sendRaw("CSTATE " + toHex(controllerState) + "\n");
     }
+
+#ifdef YAWN_HAS_ARA
+    if (m_instance->isARABound()) {
+        auto* ara = m_instance->araHost();
+        const auto& clips = ara->syncedClips();
+        if (!clips.empty()) {
+            auto tmpDir = std::filesystem::temp_directory_path();
+            for (size_t i = 0; i < clips.size(); ++i) {
+                const auto& c = clips[i];
+                if (!c.buffer) continue;
+                std::string rawPath = (tmpDir / ("yawn_ara_" + std::to_string(reinterpret_cast<uintptr_t>(this)) +
+                                                 "_" + std::to_string(i) + ".yara")).string();
+                if (ARAHost::writeRawClipFile(*c.buffer, c.sourceSampleRate, rawPath)) {
+                    m_tempAraFiles.push_back(rawPath);
+                    char hdr[512];
+                    std::snprintf(hdr, sizeof(hdr), "ARACLIP %s %.6f %.6f %.6f %.6f %s\n",
+                                  c.persistentID.empty() ? ("clip_" + std::to_string(i)).c_str() : c.persistentID.c_str(),
+                                  c.sourceSampleRate, c.startInPlaybackSec,
+                                  c.durationInPlaybackSec, c.startInSourceSec, rawPath.c_str());
+                    sendRaw(hdr);
+                }
+            }
+            char syncCmd[64];
+            std::snprintf(syncCmd, sizeof(syncCmd), "ARASYNC %.6f\n", ara->syncedBpm());
+            sendRaw(syncCmd);
+        }
+        std::vector<uint8_t> araArchive;
+        if (ara->storeArchive(araArchive) && !araArchive.empty()) {
+            LOG_INFO("ARA", "Sending initial ARA2 archive (%zu bytes) to editor", araArchive.size());
+            sendRaw("ARASTATE " + toHex(araArchive) + "\n");
+        }
+    }
+#endif
+
     m_initialStateSent = true;
 }
 
@@ -441,6 +488,20 @@ void VST3EditorWindow::processLine(const std::string& line) {
                     static_cast<Steinberg::Vst::ParamID>(rawId), value);
             }
         }
+    } else if (line.rfind("ARASTATE ", 0) == 0) {
+#ifdef YAWN_HAS_ARA
+        std::string hex = line.substr(9);
+        std::vector<uint8_t> data;
+        data.reserve(hex.size() / 2);
+        for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+            unsigned byte = 0;
+            if (std::sscanf(hex.c_str() + i, "%2x", &byte) == 1)
+                data.push_back(static_cast<uint8_t>(byte));
+        }
+        if (m_instance && m_instance->isARABound() && !data.empty()) {
+            m_instance->araHost()->restoreArchive(data);
+        }
+#endif
     } else if (line.size() > 6 && line[0] == 'S' && line[1] == 'T') {
         // "STATE <hex>"
         std::string hex = line.substr(6);

@@ -123,6 +123,10 @@ int runScanMode(const char* modulePath) {
 
 using namespace Steinberg;
 
+#ifdef YAWN_HAS_ARA
+#include "vst3/ARAHost.h"
+#endif
+
 static Vst::HostApplication g_hostApp;
 static HANDLE g_hStdout = INVALID_HANDLE_VALUE;
 static IPtr<Vst::IEditController> g_controller;
@@ -443,6 +447,10 @@ int main(int argc, char* argv[]) {
     component->initialize(&g_hostApp);
     g_component = component;
 
+#ifdef YAWN_HAS_ARA
+    g_araHost = yawn::vst3::ARAHost::tryBind(module, component.get());
+#endif
+
     // Get controller (may be same object or separate)
     bool controllerIsComponent = false;
 
@@ -601,6 +609,9 @@ int main(int argc, char* argv[]) {
     g_mainHwnd = nullptr;
 
     g_controller->setComponentHandler(nullptr);
+#ifdef YAWN_HAS_ARA
+    g_araHost.reset();
+#endif
     if (!controllerIsComponent) g_controller->terminate();
     component->terminate();
     g_controller = nullptr;
@@ -633,6 +644,10 @@ int main(int argc, char* argv[]) {
 #include <algorithm>
 
 using namespace Steinberg;
+
+#ifdef YAWN_HAS_ARA
+#include "vst3/ARAHost.h"
+#endif
 
 // ── Forward decls ──
 class RunLoopImpl;
@@ -670,6 +685,11 @@ static const int g_stdoutFd = STDOUT_FILENO;
 static const int g_stdinFd = STDIN_FILENO;
 static volatile bool g_quit = false;
 static std::vector<uint8_t> g_lastSentState;
+#ifdef YAWN_HAS_ARA
+static std::unique_ptr<yawn::vst3::ARAHost> g_araHost;
+static std::vector<yawn::vst3::ARAClipDescriptor> g_pendingAraClips;
+static std::vector<uint8_t> g_lastSentAraState;
+#endif
 
 // ── MemoryStream ──
 class MemoryStream : public IBStream {
@@ -744,16 +764,26 @@ static void sendState() {
     auto* stream = new MemoryStream();
     if (g_component->getState(static_cast<IBStream*>(stream)) == kResultOk &&
         !stream->data().empty()) {
-        if (stream->data() == g_lastSentState) {
-            stream->release();
-            return;
+        if (stream->data() != g_lastSentState) {
+            g_lastSentState = stream->data();
+            std::string hex = toHex(stream->data());
+            std::string msg = "STATE " + hex + "\n";
+            writePipe(msg.c_str(), static_cast<int>(msg.size()));
         }
-        g_lastSentState = stream->data();
-        std::string hex = toHex(stream->data());
-        std::string msg = "STATE " + hex + "\n";
-        writePipe(msg.c_str(), static_cast<int>(msg.size()));
     }
     stream->release();
+
+#ifdef YAWN_HAS_ARA
+    if (g_araHost && g_araHost->isBound()) {
+        std::vector<uint8_t> araBytes;
+        if (g_araHost->storeArchive(araBytes) && !araBytes.empty() &&
+            araBytes != g_lastSentAraState) {
+            g_lastSentAraState = araBytes;
+            std::string msg = "ARASTATE " + toHex(araBytes) + "\n";
+            writePipe(msg.c_str(), static_cast<int>(msg.size()));
+        }
+    }
+#endif
 }
 
 // ── IRunLoop impl (static-lifetime singleton) ──
@@ -946,6 +976,47 @@ static void handleStdinLine(const std::string& line) {
                 g_controller->setParamNormalized(static_cast<Vst::ParamID>(rawId), value);
             }
         }
+    } else if (line.rfind("ARACLIP ", 0) == 0) {
+#ifdef YAWN_HAS_ARA
+        // "ARACLIP <id> <sr> <startSec> <durSec> <srcStartSec> <rawPath>"
+        char idBuf[256] = {};
+        double sr = 44100.0, startSec = 0.0, durSec = 0.0, srcStartSec = 0.0;
+        int pathOffset = 0;
+        if (std::sscanf(line.c_str() + 8, "%255s %lf %lf %lf %lf %n",
+                        idBuf, &sr, &startSec, &durSec, &srcStartSec, &pathOffset) >= 5 &&
+            pathOffset > 0) {
+            std::string rawPath = line.substr(8 + static_cast<size_t>(pathOffset));
+            double fileSr = sr;
+            if (auto buf = yawn::vst3::ARAHost::readRawClipFile(rawPath, fileSr)) {
+                yawn::vst3::ARAClipDescriptor desc;
+                desc.persistentID = idBuf;
+                desc.name = idBuf;
+                desc.buffer = std::move(buf);
+                desc.sourceSampleRate = fileSr;
+                desc.startInPlaybackSec = startSec;
+                desc.durationInPlaybackSec = durSec;
+                desc.startInSourceSec = srcStartSec;
+                g_pendingAraClips.push_back(std::move(desc));
+            }
+        }
+#endif
+    } else if (line.rfind("ARASYNC ", 0) == 0) {
+#ifdef YAWN_HAS_ARA
+        double bpm = 120.0;
+        std::sscanf(line.c_str() + 8, "%lf", &bpm);
+        if (g_araHost && g_araHost->isBound()) {
+            g_araHost->syncClips(g_pendingAraClips, bpm);
+        }
+        g_pendingAraClips.clear();
+#endif
+    } else if (line.rfind("ARASTATE ", 0) == 0) {
+#ifdef YAWN_HAS_ARA
+        std::vector<uint8_t> data;
+        if (decodeHex(line.substr(9), data) && g_araHost && g_araHost->isBound()) {
+            g_lastSentAraState = data;
+            g_araHost->restoreArchive(data);
+        }
+#endif
     } else if (line.rfind("STATE ", 0) == 0) {
         std::vector<uint8_t> data;
         if (decodeHex(line.substr(6), data)) {
@@ -1078,6 +1149,10 @@ int main(int argc, char* argv[]) {
     }
     component->initialize(&g_hostApp);
     g_component = component;
+
+#ifdef YAWN_HAS_ARA
+    g_araHost = yawn::vst3::ARAHost::tryBind(module, component.get());
+#endif
 
     bool controllerIsComponent = false;
     if (component->queryInterface(Vst::IEditController::iid,
@@ -1312,7 +1387,18 @@ int main(int argc, char* argv[]) {
             }
             if (stillReg) t.handler->onTimer();
         }
+
+#ifdef YAWN_HAS_ARA
+        static int64_t lastAraPollMs = 0;
+        if (g_araHost && g_araHost->isBound() && now - lastAraPollMs >= 250) {
+            lastAraPollMs = now;
+            sendState();
+        }
+#endif
     }
+
+    // Flush final state before closing
+    sendState();
 
     // ── Cleanup ──
     if (plugView) {
@@ -1328,6 +1414,9 @@ int main(int argc, char* argv[]) {
     }
 
     g_controller->setComponentHandler(nullptr);
+#ifdef YAWN_HAS_ARA
+    g_araHost.reset();
+#endif
     if (!controllerIsComponent) g_controller->terminate();
     component->terminate();
     g_controller = nullptr;

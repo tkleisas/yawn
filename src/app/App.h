@@ -805,6 +805,9 @@ private:
                         const std::string& modulePath,
                         const std::string& classID,
                         const std::string& title);
+#ifdef YAWN_HAS_ARA
+    void syncARAEffectWithTrack(vst3::VST3Effect* fx, int trackIndex);
+#endif
 #endif
 };
 

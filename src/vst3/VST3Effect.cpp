@@ -46,6 +46,11 @@ void VST3Effect::init(double sampleRate, int maxBlockSize) {
     }
 
     m_displayName = m_instance->name();
+#ifdef YAWN_HAS_ARA
+    if (m_instance->isARABound()) {
+        m_displayName += " [ARA2]";
+    }
+#endif
     m_instance->setProcessing(true);
 
     // Pre-size bus buffer arrays so the audio thread never allocates.
@@ -228,6 +233,14 @@ void VST3Effect::setParameter(int index, float value) {
         return;
     m_instance->setParameterNormalized(m_paramIDs[index], static_cast<double>(value));
 }
+
+#ifdef YAWN_HAS_ARA
+bool VST3Effect::syncARAClips(const std::vector<ARAClipDescriptor>& clips, double bpm) {
+    if (!m_instance || !m_instance->araHost())
+        return false;
+    return m_instance->araHost()->syncClips(clips, bpm);
+}
+#endif
 
 } // namespace vst3
 } // namespace yawn

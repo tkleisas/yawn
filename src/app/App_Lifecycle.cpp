@@ -523,7 +523,15 @@ bool App::init() {
                 fxItems.push_back(item(vlabel, [this, modulePath, classID, target, bus, resolveChain]() {
                     auto* chain = resolveChain();
                     if (!chain) return;
-                    chain->append(std::make_unique<vst3::VST3Effect>(modulePath, classID));
+                    auto fx = std::make_unique<vst3::VST3Effect>(modulePath, classID);
+                    auto* rawFx = fx.get();
+                    chain->append(std::move(fx));
+#ifdef YAWN_HAS_ARA
+                    if (target == DetailTarget::Track)
+                        syncARAEffectWithTrack(rawFx, m_selectedTrack);
+#else
+                    (void)rawFx;
+#endif
                     markDirty();
                     m_detailTarget = target;
                     m_detailReturnBus = bus;
@@ -1383,9 +1391,14 @@ bool App::init() {
         } else if (type == ui::fw2::DetailPanelWidget::DeviceType::AudioFx) {
             auto* fx = getAudioEffect(chainIndex);
             auto* v = dynamic_cast<vst3::VST3Effect*>(fx);
-            if (v && v->instance())
+            if (v && v->instance()) {
+#ifdef YAWN_HAS_ARA
+                if (m_detailTarget == DetailTarget::Track)
+                    syncARAEffectWithTrack(v, m_selectedTrack);
+#endif
                 openVST3Editor(v->instance(), v->modulePath(), v->classIDString(),
                                std::string(v->name()) + " - Editor");
+            }
         }
     });
 #endif

@@ -231,6 +231,11 @@ VST3PluginInstance::~VST3PluginInstance() {
     if (m_isProcessing) setProcessing(false);
     if (m_isActive) setActive(false);
 
+#ifdef YAWN_HAS_ARA
+    // Release ARA document controller cleanly before terminating the VST3 component
+    m_araHost.reset();
+#endif
+
     if (m_controller && !m_controllerIsComponent)
         m_controller->terminate();
     if (m_component)
@@ -323,6 +328,11 @@ std::unique_ptr<VST3PluginInstance> VST3PluginInstance::create(
 
     // Query bus info
     inst->initBusInfo();
+
+#ifdef YAWN_HAS_ARA
+    // Bind ARA2 BEFORE setupProcessing() and setActive(true), per ARA2 VST3 spec
+    inst->m_araHost = ARAHost::tryBind(inst->m_module, inst->m_component.get());
+#endif
 
     // Setup processing
     if (!inst->setupProcessing(sampleRate, maxBlockSize)) {

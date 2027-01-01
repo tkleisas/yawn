@@ -56,6 +56,11 @@ public:
     // Access to the underlying VST3 instance
     VST3PluginInstance* instance() const { return m_instance.get(); }
 
+#ifdef YAWN_HAS_ARA
+    bool isARABound() const { return m_instance && m_instance->isARABound(); }
+    bool syncARAClips(const std::vector<ARAClipDescriptor>& clips, double bpm = 120.0);
+#endif
+
     const std::string& modulePath() const { return m_modulePath; }
     const std::string& classIDString() const { return m_classIDString; }
 

@@ -411,7 +411,14 @@ void App::showTrackContextMenu(int trackIndex, float mx, float my) {
                 LOG_INFO("User", "addFx VST3 '%s' to track %d (path=%s)",
                          label.c_str(), trackIndex, modulePath.c_str());
                 auto& chain = m_audioEngine.mixer().trackEffects(trackIndex);
-                chain.append(std::make_unique<vst3::VST3Effect>(modulePath, classID));
+                auto fx = std::make_unique<vst3::VST3Effect>(modulePath, classID);
+                auto* rawFx = fx.get();
+                chain.append(std::move(fx));
+#ifdef YAWN_HAS_ARA
+                syncARAEffectWithTrack(rawFx, trackIndex);
+#else
+                (void)rawFx;
+#endif
                 markDirty();
             }));
         }
