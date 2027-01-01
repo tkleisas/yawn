@@ -1526,6 +1526,17 @@ void App::openVST3Editor(vst3::VST3PluginInstance* instance,
     }
     LOG_INFO("VST3", "Opening editor for '%s'", title.c_str());
     auto editor = std::make_unique<vst3::VST3EditorWindow>();
+    editor->onTransportPlay = [this]() {
+        m_audioEngine.sendCommand(audio::TransportPlayMsg{});
+    };
+    editor->onTransportStop = [this]() {
+        m_audioEngine.sendCommand(audio::TransportStopMsg{});
+    };
+    editor->onTransportSeek = [this](double timeSec) {
+        int64_t samples = static_cast<int64_t>(
+            std::max(0.0, timeSec) * m_audioEngine.sampleRate());
+        m_audioEngine.sendCommand(audio::TransportSetPositionMsg{samples});
+    };
     if (editor->open(instance, modulePath, classID, title)) {
         m_vst3Editors.push_back(std::move(editor));
     } else {

@@ -12,6 +12,7 @@
 #include "public.sdk/source/vst/hosting/module.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -19,6 +20,15 @@
 
 namespace yawn {
 namespace vst3 {
+
+// Optional host transport callbacks invoked by ARA2 plugins via ARAPlaybackControllerInterface
+struct ARAPlaybackCallbacks {
+    std::function<void()> onStartPlayback;
+    std::function<void()> onStopPlayback;
+    std::function<void(double timeSec)> onSetPlaybackPosition;
+    std::function<void(double startSec, double durationSec)> onSetCycleRange;
+    std::function<void(bool enable)> onEnableCycle;
+};
 
 // Descriptor for one YAWN audio clip to expose over ARA2.
 struct ARAClipDescriptor {
@@ -66,6 +76,9 @@ public:
     // Access the last synced clips/BPM (used by VST3EditorWindow pipe bridge)
     const std::vector<ARAClipDescriptor>& syncedClips() const;
     double syncedBpm() const;
+
+    // Register callbacks for ARA2 plugin-initiated transport requests
+    void setPlaybackCallbacks(ARAPlaybackCallbacks callbacks);
 
     // Fast planar float32 temp-file helpers for passing clip audio to yawn_vst3_host
     static bool writeRawClipFile(const audio::AudioBuffer& buffer, double sampleRate,

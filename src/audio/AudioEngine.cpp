@@ -1516,7 +1516,19 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
         }
     }
 
-    // Capture resample recording: record from source track's fully rendered buffer
+    // Push the host tempo to every effect chain before the mixer runs
+    // them, so tempo-synced effects (Beat Repeat, Delay sync, …) line up
+    // with the transport this block.
+    m_mixer.setChainsTempo(m_transport.bpm(),
+                           m_transport.positionInBeats(),
+                           m_transport.isPlaying() && !m_transport.isCountingIn());
+
+    // Run mixer: per-track insert FX, fader/pan/mute/solo, sends→returns, master
+    // Mixer clears output before writing
+    m_mixer.process(m_trackBufferPtrs, kMaxTracks, output, nf, nc);
+
+    // Capture resample recording AFTER mixer insert FX so resampling records
+    // the source track's post-FX output (including VST3/ARA2 effects).
     if (m_transport.isRecording() && !m_transport.isCountingIn()) {
         for (int t = 0; t < kMaxTracks; ++t) {
             if (m_trackType[t] != 0) continue;
@@ -1537,7 +1549,7 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
             }
             int64_t framesToCopy = std::min(static_cast<int64_t>(nf), remaining);
 
-            // Record from source track's interleaved stereo buffer
+            // Record from source track's post-FX interleaved stereo buffer
             const float* srcBuf = m_trackBufferPtrs[src];
             for (int ch = 0; ch < ars.channels && ch < nc; ++ch) {
                 float* dst = ars.buffer.data() + ch * ars.maxFrames + ars.recordedFrames;
@@ -1548,17 +1560,6 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
             ars.recordedFrames += framesToCopy;
         }
     }
-
-    // Push the host tempo to every effect chain before the mixer runs
-    // them, so tempo-synced effects (Beat Repeat, Delay sync, …) line up
-    // with the transport this block.
-    m_mixer.setChainsTempo(m_transport.bpm(),
-                           m_transport.positionInBeats(),
-                           m_transport.isPlaying() && !m_transport.isCountingIn());
-
-    // Run mixer: per-track fader/pan/mute/solo, sends→returns, master
-    // Mixer clears output before writing
-    m_mixer.process(m_trackBufferPtrs, kMaxTracks, output, nf, nc);
 
     // Metronome: add click directly to master output (bypasses mixer routing)
     // During count-in, use the count-in elapsed position so the metronome

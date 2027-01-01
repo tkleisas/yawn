@@ -418,9 +418,10 @@ void App::update() {
     }
 
 #ifdef YAWN_HAS_VST3
-    // Poll parameter changes from VST3 editor processes
+    // Poll parameter/state changes from VST3 editor processes (also drains
+    // final state flushed just before an editor exits).
     for (auto& ed : m_vst3Editors) {
-        if (ed && ed->isOpen()) ed->pollParamChanges();
+        if (ed) ed->pollParamChanges();
     }
     // Clean up closed VST3 editor windows
     m_vst3Editors.erase(

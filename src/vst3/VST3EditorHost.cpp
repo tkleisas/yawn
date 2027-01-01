@@ -29,6 +29,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 // ── Scan mode: enumerate a module's plugins as JSON on stdout ─────
 //
@@ -132,6 +134,10 @@ static HANDLE g_hStdout = INVALID_HANDLE_VALUE;
 static IPtr<Vst::IEditController> g_controller;
 static IPtr<Vst::IComponent> g_component;
 static HWND g_mainHwnd = nullptr;
+#ifdef YAWN_HAS_ARA
+#include "vst3/ARAHost.h"
+static std::unique_ptr<yawn::vst3::ARAHost> g_araHost;
+#endif
 
 #define WM_PIPE_PARAM  (WM_APP + 1)
 #define WM_SYNC_PARAMS (WM_APP + 2)
@@ -205,15 +211,32 @@ static std::string toHex(const std::vector<uint8_t>& data) {
     return out;
 }
 
-// ── Write a line to stdout pipe (thread-safe enough for our use) ──
+// ── Write a line to stdout pipe (loops until all bytes are written) ──
 
 static void writePipe(const char* data, int len) {
-    if (g_hStdout == INVALID_HANDLE_VALUE) return;
-    DWORD written = 0;
-    WriteFile(g_hStdout, data, static_cast<DWORD>(len), &written, nullptr);
+    if (g_hStdout == INVALID_HANDLE_VALUE || len <= 0) return;
+    int off = 0;
+    while (off < len) {
+        DWORD written = 0;
+        if (!WriteFile(g_hStdout, data + off, static_cast<DWORD>(len - off), &written, nullptr) || written == 0)
+            break;
+        off += static_cast<int>(written);
+    }
 }
 
-// ── Send full component state as hex-encoded blob ──
+static std::string writeTempStateFile(const char* tag, const std::vector<uint8_t>& data) {
+    static std::atomic<uint64_t> seq{0};
+    auto path = std::filesystem::temp_directory_path() /
+                ("yawn_vst3_" + std::string(tag) + "_" +
+                 std::to_string(GetCurrentProcessId()) + "_" +
+                 std::to_string(++seq) + ".bin");
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return {};
+    ofs.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    return ofs.good() ? path.string() : std::string{};
+}
+
+// ── Send full component state (inline hex for small states, temp file for large) ──
 
 static void sendState() {
     if (!g_component) return;
@@ -221,11 +244,37 @@ static void sendState() {
     auto* stream = new MemoryStream();
     if (g_component->getState(static_cast<IBStream*>(stream)) == kResultOk &&
         !stream->data().empty()) {
-        std::string hex = toHex(stream->data());
-        std::string msg = "STATE " + hex + "\n";
-        writePipe(msg.c_str(), static_cast<int>(msg.size()));
+        if (stream->data().size() > 16384) {
+            std::string path = writeTempStateFile("state", stream->data());
+            if (!path.empty()) {
+                std::string msg = "STATEFILE " + path + "\n";
+                writePipe(msg.c_str(), static_cast<int>(msg.size()));
+            }
+        } else {
+            std::string hex = toHex(stream->data());
+            std::string msg = "STATE " + hex + "\n";
+            writePipe(msg.c_str(), static_cast<int>(msg.size()));
+        }
     }
     stream->release();
+
+#ifdef YAWN_HAS_ARA
+    if (g_araHost && g_araHost->isBound()) {
+        std::vector<uint8_t> araBytes;
+        if (g_araHost->storeArchive(araBytes) && !araBytes.empty()) {
+            if (araBytes.size() > 16384) {
+                std::string path = writeTempStateFile("ara", araBytes);
+                if (!path.empty()) {
+                    std::string msg = "ARASTATEFILE " + path + "\n";
+                    writePipe(msg.c_str(), static_cast<int>(msg.size()));
+                }
+            } else {
+                std::string msg = "ARASTATE " + toHex(araBytes) + "\n";
+                writePipe(msg.c_str(), static_cast<int>(msg.size()));
+            }
+        }
+    }
+#endif
 }
 
 // ── IComponentHandler — receives parameter changes from the plugin editor ──
@@ -449,6 +498,22 @@ int main(int argc, char* argv[]) {
 
 #ifdef YAWN_HAS_ARA
     g_araHost = yawn::vst3::ARAHost::tryBind(module, component.get());
+    if (g_araHost) {
+        yawn::vst3::ARAPlaybackCallbacks cbs;
+        cbs.onStartPlayback = []() {
+            sendState();
+            writePipe("ARAPLAY\n", 8);
+        };
+        cbs.onStopPlayback = []() {
+            writePipe("ARASTOP\n", 8);
+        };
+        cbs.onSetPlaybackPosition = [](double sec) {
+            char buf[64];
+            int len = std::snprintf(buf, sizeof(buf), "ARASEEK %.9f\n", sec);
+            if (len > 0) writePipe(buf, len);
+        };
+        g_araHost->setPlaybackCallbacks(std::move(cbs));
+    }
 #endif
 
     // Get controller (may be same object or separate)
@@ -609,6 +674,7 @@ int main(int argc, char* argv[]) {
     g_mainHwnd = nullptr;
 
     g_controller->setComponentHandler(nullptr);
+    disconnectPoints();
 #ifdef YAWN_HAS_ARA
     g_araHost.reset();
 #endif
@@ -755,8 +821,28 @@ static std::string toHex(const std::vector<uint8_t>& data) {
 }
 
 static void writePipe(const char* data, int len) {
-    ssize_t r = ::write(g_stdoutFd, data, len);
-    (void)r;
+    int off = 0;
+    while (off < len) {
+        ssize_t r = ::write(g_stdoutFd, data + off, static_cast<size_t>(len - off));
+        if (r > 0) {
+            off += static_cast<int>(r);
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        break;
+    }
+}
+
+static std::string writeTempStateFile(const char* tag, const std::vector<uint8_t>& data) {
+    static std::atomic<uint64_t> seq{0};
+    auto path = std::filesystem::temp_directory_path() /
+                ("yawn_vst3_" + std::string(tag) + "_" +
+                 std::to_string(static_cast<long>(::getpid())) + "_" +
+                 std::to_string(++seq) + ".bin");
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return {};
+    ofs.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    return ofs.good() ? path.string() : std::string{};
 }
 
 static void sendState() {
@@ -766,9 +852,17 @@ static void sendState() {
         !stream->data().empty()) {
         if (stream->data() != g_lastSentState) {
             g_lastSentState = stream->data();
-            std::string hex = toHex(stream->data());
-            std::string msg = "STATE " + hex + "\n";
-            writePipe(msg.c_str(), static_cast<int>(msg.size()));
+            if (stream->data().size() > 16384) {
+                std::string path = writeTempStateFile("state", stream->data());
+                if (!path.empty()) {
+                    std::string msg = "STATEFILE " + path + "\n";
+                    writePipe(msg.c_str(), static_cast<int>(msg.size()));
+                }
+            } else {
+                std::string hex = toHex(stream->data());
+                std::string msg = "STATE " + hex + "\n";
+                writePipe(msg.c_str(), static_cast<int>(msg.size()));
+            }
         }
     }
     stream->release();
@@ -779,8 +873,16 @@ static void sendState() {
         if (g_araHost->storeArchive(araBytes) && !araBytes.empty() &&
             araBytes != g_lastSentAraState) {
             g_lastSentAraState = araBytes;
-            std::string msg = "ARASTATE " + toHex(araBytes) + "\n";
-            writePipe(msg.c_str(), static_cast<int>(msg.size()));
+            if (araBytes.size() > 16384) {
+                std::string path = writeTempStateFile("ara", araBytes);
+                if (!path.empty()) {
+                    std::string msg = "ARASTATEFILE " + path + "\n";
+                    writePipe(msg.c_str(), static_cast<int>(msg.size()));
+                }
+            } else {
+                std::string msg = "ARASTATE " + toHex(araBytes) + "\n";
+                writePipe(msg.c_str(), static_cast<int>(msg.size()));
+            }
         }
     }
 #endif
@@ -967,6 +1069,22 @@ static void applyControllerState(const std::vector<uint8_t>& data) {
     g_controller->setState(sp);
 }
 
+static bool readStateFile(const std::string& path, std::vector<uint8_t>& out) {
+    out.clear();
+    if (path.empty()) return false;
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs) return false;
+    auto sz = ifs.tellg();
+    if (sz <= 0 || sz > 256LL * 1024 * 1024) return false;
+    out.resize(static_cast<size_t>(sz));
+    ifs.seekg(0, std::ios::beg);
+    if (!ifs.read(reinterpret_cast<char*>(out.data()), sz)) {
+        out.clear();
+        return false;
+    }
+    return !out.empty();
+}
+
 static void handleStdinLine(const std::string& line) {
     if (line.size() > 6 && line[0] == 'P' && line[1] == 'A') {
         unsigned rawId = 0;
@@ -1009,6 +1127,14 @@ static void handleStdinLine(const std::string& line) {
         }
         g_pendingAraClips.clear();
 #endif
+    } else if (line.rfind("ARASTATEFILE ", 0) == 0) {
+#ifdef YAWN_HAS_ARA
+        std::vector<uint8_t> data;
+        if (readStateFile(line.substr(13), data) && g_araHost && g_araHost->isBound()) {
+            g_lastSentAraState = data;
+            g_araHost->restoreArchive(data);
+        }
+#endif
     } else if (line.rfind("ARASTATE ", 0) == 0) {
 #ifdef YAWN_HAS_ARA
         std::vector<uint8_t> data;
@@ -1017,6 +1143,13 @@ static void handleStdinLine(const std::string& line) {
             g_araHost->restoreArchive(data);
         }
 #endif
+    } else if (line.rfind("STATEFILE ", 0) == 0) {
+        std::vector<uint8_t> data;
+        if (readStateFile(line.substr(10), data)) {
+            std::fprintf(stderr, "[yawn_vst3_host] applying initial processor state from file (%zu bytes)\n",
+                         data.size());
+            applyProcessorState(data);
+        }
     } else if (line.rfind("STATE ", 0) == 0) {
         std::vector<uint8_t> data;
         if (decodeHex(line.substr(6), data)) {
@@ -1124,6 +1257,17 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    // Install a non-fatal X11 error handler: JUCE-based VST3 plugins can emit
+    // harmless BadAtom/BadWindow requests under Xvfb or minimal WMs, which
+    // otherwise trigger Xlib's default exit(1) handler.
+    XSetErrorHandler([](Display* dpy, XErrorEvent* ev) -> int {
+        char errText[128] = {};
+        XGetErrorText(dpy, ev->error_code, errText, sizeof(errText));
+        std::fprintf(stderr, "[yawn_vst3_host] Non-fatal X11 error: %s (opcode=%d.%d)\n",
+                     errText, ev->request_code, ev->minor_code);
+        return 0;
+    });
+
     std::string error;
     auto module = VST3::Hosting::Module::create(vst3Path, error);
     if (!module) {
@@ -1152,6 +1296,22 @@ int main(int argc, char* argv[]) {
 
 #ifdef YAWN_HAS_ARA
     g_araHost = yawn::vst3::ARAHost::tryBind(module, component.get());
+    if (g_araHost) {
+        yawn::vst3::ARAPlaybackCallbacks cbs;
+        cbs.onStartPlayback = []() {
+            sendState();
+            writePipe("ARAPLAY\n", 8);
+        };
+        cbs.onStopPlayback = []() {
+            writePipe("ARASTOP\n", 8);
+        };
+        cbs.onSetPlaybackPosition = [](double sec) {
+            char buf[64];
+            int len = std::snprintf(buf, sizeof(buf), "ARASEEK %.9f\n", sec);
+            if (len > 0) writePipe(buf, len);
+        };
+        g_araHost->setPlaybackCallbacks(std::move(cbs));
+    }
 #endif
 
     bool controllerIsComponent = false;
@@ -1179,9 +1339,10 @@ int main(int argc, char* argv[]) {
     // Required by some plugins (incl. JUCE-based ones like Surge XT) before
     // createView will succeed.
     IPtr<Vst::ConnectionProxy> compProxy, ctrlProxy;
+    FUnknownPtr<Vst::IConnectionPoint> compCP, ctrlCP;
     if (!controllerIsComponent) {
-        FUnknownPtr<Vst::IConnectionPoint> compCP(g_component);
-        FUnknownPtr<Vst::IConnectionPoint> ctrlCP(g_controller);
+        compCP = g_component;
+        ctrlCP = g_controller;
         if (compCP && ctrlCP) {
             compProxy = owned(new Vst::ConnectionProxy(compCP));
             ctrlProxy = owned(new Vst::ConnectionProxy(ctrlCP));
@@ -1189,6 +1350,14 @@ int main(int argc, char* argv[]) {
             ctrlProxy->connect(compCP);
         }
     }
+    auto disconnectPoints = [&]() {
+        if (compProxy && ctrlCP) compProxy->disconnect(ctrlCP);
+        if (ctrlProxy && compCP) ctrlProxy->disconnect(compCP);
+        compProxy = nullptr;
+        ctrlProxy = nullptr;
+        compCP = nullptr;
+        ctrlCP = nullptr;
+    };
 
     // Transfer the component's state to the controller so parameter defaults line up.
     if (!controllerIsComponent) {
@@ -1414,6 +1583,7 @@ int main(int argc, char* argv[]) {
     }
 
     g_controller->setComponentHandler(nullptr);
+    disconnectPoints();
 #ifdef YAWN_HAS_ARA
     g_araHost.reset();
 #endif

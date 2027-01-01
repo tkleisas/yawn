@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 #ifdef _WIN32
 #include <shlwapi.h>
@@ -430,10 +431,30 @@ void VST3EditorWindow::sendInitialState() {
 #endif
     };
 
+    auto sendBlob = [&](const char* inlineTag, const char* fileTag, const std::vector<uint8_t>& blob) {
+        if (blob.empty()) return;
+        if (blob.size() > 16384) {
+            auto tmpPath = std::filesystem::temp_directory_path() /
+                           ("yawn_vst3_init_" + std::string(fileTag) + "_" +
+                            std::to_string(reinterpret_cast<uintptr_t>(this)) + ".bin");
+            std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+            if (ofs) {
+                ofs.write(reinterpret_cast<const char*>(blob.data()),
+                          static_cast<std::streamsize>(blob.size()));
+                if (ofs.good()) {
+                    m_tempAraFiles.push_back(tmpPath.string());
+                    sendRaw(std::string(fileTag) + " " + tmpPath.string() + "\n");
+                    return;
+                }
+            }
+        }
+        sendRaw(std::string(inlineTag) + " " + toHex(blob) + "\n");
+    };
+
     std::vector<uint8_t> processorState;
     if (m_instance->getProcessorState(processorState) && !processorState.empty()) {
         LOG_INFO("VST3", "Sending initial processor state (%zu bytes)", processorState.size());
-        sendRaw("STATE " + toHex(processorState) + "\n");
+        sendBlob("STATE", "STATEFILE", processorState);
     }
     std::vector<uint8_t> controllerState;
     if (m_instance->getControllerState(controllerState) && !controllerState.empty()) {
@@ -469,12 +490,32 @@ void VST3EditorWindow::sendInitialState() {
         std::vector<uint8_t> araArchive;
         if (ara->storeArchive(araArchive) && !araArchive.empty()) {
             LOG_INFO("ARA", "Sending initial ARA2 archive (%zu bytes) to editor", araArchive.size());
-            sendRaw("ARASTATE " + toHex(araArchive) + "\n");
+            sendBlob("ARASTATE", "ARASTATEFILE", araArchive);
         }
     }
 #endif
 
     m_initialStateSent = true;
+}
+
+static bool readAndRemoveTempFile(const std::string& path, std::vector<uint8_t>& out) {
+    out.clear();
+    if (path.empty()) return false;
+    {
+        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+        if (!ifs) return false;
+        auto sz = ifs.tellg();
+        if (sz <= 0 || sz > 256LL * 1024 * 1024) return false;
+        out.resize(static_cast<size_t>(sz));
+        ifs.seekg(0, std::ios::beg);
+        if (!ifs.read(reinterpret_cast<char*>(out.data()), sz)) {
+            out.clear();
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    return !out.empty();
 }
 
 void VST3EditorWindow::processLine(const std::string& line) {
@@ -488,6 +529,15 @@ void VST3EditorWindow::processLine(const std::string& line) {
                     static_cast<Steinberg::Vst::ParamID>(rawId), value);
             }
         }
+    } else if (line.rfind("ARASTATEFILE ", 0) == 0) {
+#ifdef YAWN_HAS_ARA
+        std::vector<uint8_t> data;
+        if (readAndRemoveTempFile(line.substr(13), data) &&
+            m_instance && m_instance->isARABound()) {
+            LOG_INFO("ARA", "Applying ARA2 archive from file (%zu bytes)", data.size());
+            m_instance->araHost()->restoreArchive(data);
+        }
+#endif
     } else if (line.rfind("ARASTATE ", 0) == 0) {
 #ifdef YAWN_HAS_ARA
         std::string hex = line.substr(9);
@@ -502,6 +552,12 @@ void VST3EditorWindow::processLine(const std::string& line) {
             m_instance->araHost()->restoreArchive(data);
         }
 #endif
+    } else if (line.rfind("STATEFILE ", 0) == 0) {
+        std::vector<uint8_t> data;
+        if (readAndRemoveTempFile(line.substr(10), data) && m_instance) {
+            LOG_INFO("VST3", "Applying processor state from file (%zu bytes)", data.size());
+            m_instance->setProcessorState(data);
+        }
     } else if (line.size() > 6 && line[0] == 'S' && line[1] == 'T') {
         // "STATE <hex>"
         std::string hex = line.substr(6);
@@ -516,6 +572,17 @@ void VST3EditorWindow::processLine(const std::string& line) {
         if (m_instance && !data.empty()) {
             LOG_INFO("VST3", "Applying preset state (%zu bytes)", data.size());
             m_instance->setProcessorState(data);
+        }
+    } else if (line == "ARAPLAY") {
+        LOG_INFO("ARA", "Plugin requested host playback start");
+        if (onTransportPlay) onTransportPlay();
+    } else if (line == "ARASTOP") {
+        LOG_INFO("ARA", "Plugin requested host playback stop");
+        if (onTransportStop) onTransportStop();
+    } else if (line.rfind("ARASEEK ", 0) == 0) {
+        double sec = 0.0;
+        if (std::sscanf(line.c_str() + 8, "%lf", &sec) == 1 && onTransportSeek) {
+            onTransportSeek(sec);
         }
     } else if (line == "READY") {
         LOG_INFO("VST3", "Editor process ready");

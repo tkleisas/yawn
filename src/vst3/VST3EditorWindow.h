@@ -9,7 +9,9 @@
 
 #ifdef YAWN_HAS_VST3
 
+#include <functional>
 #include <string>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -48,6 +50,11 @@ public:
     void sendParamChange(unsigned int paramId, double value);
 
     VST3PluginInstance* instance() const { return m_instance; }
+
+    // Optional transport callbacks triggered by ARA2 plugins via ARAPlaybackControllerInterface
+    std::function<void()> onTransportPlay;
+    std::function<void()> onTransportStop;
+    std::function<void(double timeSec)> onTransportSeek;
 
 private:
     void processLine(const std::string& line);

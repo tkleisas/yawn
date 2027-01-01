@@ -54,6 +54,9 @@ struct ARAHost::Impl {
     ARA::ARADocumentControllerHostInstance hostInstance{};
     ARA::ARAAudioAccessControllerInterface audioAccessIface{};
     ARA::ARAArchivingControllerInterface archivingIface{};
+    ARA::ARAPlaybackControllerInterface playbackIface{};
+    ARAPlaybackCallbacks playbackCallbacks;
+    std::mutex playbackCbMutex;
 
     ARA::ARAMusicalContextRef musicalContextRef = nullptr;
     ARA::ARARegionSequenceRef regionSequenceRef = nullptr;
@@ -161,6 +164,71 @@ struct ARAHost::Impl {
         ARA::ARAArchiveReaderHostRef /*archiveReaderHostRef*/) {
         return nullptr;
     }
+
+    // ── ARAPlaybackControllerInterface callbacks ──
+    static void ARA_CALL requestStartPlayback(
+        ARA::ARAPlaybackControllerHostRef controllerHostRef) {
+        auto* self = reinterpret_cast<Impl*>(controllerHostRef);
+        if (!self) return;
+        std::function<void()> cb;
+        {
+            std::lock_guard<std::mutex> lock(self->playbackCbMutex);
+            cb = self->playbackCallbacks.onStartPlayback;
+        }
+        if (cb) cb();
+    }
+
+    static void ARA_CALL requestStopPlayback(
+        ARA::ARAPlaybackControllerHostRef controllerHostRef) {
+        auto* self = reinterpret_cast<Impl*>(controllerHostRef);
+        if (!self) return;
+        std::function<void()> cb;
+        {
+            std::lock_guard<std::mutex> lock(self->playbackCbMutex);
+            cb = self->playbackCallbacks.onStopPlayback;
+        }
+        if (cb) cb();
+    }
+
+    static void ARA_CALL requestSetPlaybackPosition(
+        ARA::ARAPlaybackControllerHostRef controllerHostRef,
+        ARA::ARATimePosition timePosition) {
+        auto* self = reinterpret_cast<Impl*>(controllerHostRef);
+        if (!self) return;
+        std::function<void(double)> cb;
+        {
+            std::lock_guard<std::mutex> lock(self->playbackCbMutex);
+            cb = self->playbackCallbacks.onSetPlaybackPosition;
+        }
+        if (cb) cb(static_cast<double>(timePosition));
+    }
+
+    static void ARA_CALL requestSetCycleRange(
+        ARA::ARAPlaybackControllerHostRef controllerHostRef,
+        ARA::ARATimePosition startTime,
+        ARA::ARATimeDuration duration) {
+        auto* self = reinterpret_cast<Impl*>(controllerHostRef);
+        if (!self) return;
+        std::function<void(double, double)> cb;
+        {
+            std::lock_guard<std::mutex> lock(self->playbackCbMutex);
+            cb = self->playbackCallbacks.onSetCycleRange;
+        }
+        if (cb) cb(static_cast<double>(startTime), static_cast<double>(duration));
+    }
+
+    static void ARA_CALL requestEnableCycle(
+        ARA::ARAPlaybackControllerHostRef controllerHostRef,
+        ARA::ARABool enable) {
+        auto* self = reinterpret_cast<Impl*>(controllerHostRef);
+        if (!self) return;
+        std::function<void(bool)> cb;
+        {
+            std::lock_guard<std::mutex> lock(self->playbackCbMutex);
+            cb = self->playbackCallbacks.onEnableCycle;
+        }
+        if (cb) cb(enable != ARA::kARAFalse);
+    }
 };
 
 ARAHost::ARAHost() : m_impl(std::make_unique<Impl>()) {}
@@ -228,11 +296,20 @@ std::unique_ptr<ARAHost> ARAHost::tryBind(VST3::Hosting::Module::Ptr module,
     impl.archivingIface.notifyDocumentUnarchivingProgress = &Impl::notifyDocumentUnarchivingProgress;
     impl.archivingIface.getDocumentArchiveID = &Impl::getDocumentArchiveID;
 
+    impl.playbackIface.structSize = sizeof(ARA::ARAPlaybackControllerInterface);
+    impl.playbackIface.requestStartPlayback = &Impl::requestStartPlayback;
+    impl.playbackIface.requestStopPlayback = &Impl::requestStopPlayback;
+    impl.playbackIface.requestSetPlaybackPosition = &Impl::requestSetPlaybackPosition;
+    impl.playbackIface.requestSetCycleRange = &Impl::requestSetCycleRange;
+    impl.playbackIface.requestEnableCycle = &Impl::requestEnableCycle;
+
     impl.hostInstance.structSize = sizeof(ARA::ARADocumentControllerHostInstance);
     impl.hostInstance.audioAccessControllerHostRef = reinterpret_cast<ARA::ARAAudioAccessControllerHostRef>(&impl);
     impl.hostInstance.audioAccessControllerInterface = &impl.audioAccessIface;
     impl.hostInstance.archivingControllerHostRef = reinterpret_cast<ARA::ARAArchivingControllerHostRef>(&impl);
     impl.hostInstance.archivingControllerInterface = &impl.archivingIface;
+    impl.hostInstance.playbackControllerHostRef = reinterpret_cast<ARA::ARAPlaybackControllerHostRef>(&impl);
+    impl.hostInstance.playbackControllerInterface = &impl.playbackIface;
 
     // 4. Create the plugin's ARADocumentController
     ARA::ARADocumentProperties docProps{};
@@ -480,6 +557,12 @@ const std::vector<ARAClipDescriptor>& ARAHost::syncedClips() const {
 
 double ARAHost::syncedBpm() const {
     return m_impl ? m_impl->lastBpm : 120.0;
+}
+
+void ARAHost::setPlaybackCallbacks(ARAPlaybackCallbacks callbacks) {
+    if (!m_impl) return;
+    std::lock_guard<std::mutex> lock(m_impl->playbackCbMutex);
+    m_impl->playbackCallbacks = std::move(callbacks);
 }
 
 bool ARAHost::writeRawClipFile(const audio::AudioBuffer& buffer, double sampleRate,
