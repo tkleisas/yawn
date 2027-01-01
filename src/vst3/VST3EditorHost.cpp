@@ -674,7 +674,6 @@ int main(int argc, char* argv[]) {
     g_mainHwnd = nullptr;
 
     g_controller->setComponentHandler(nullptr);
-    disconnectPoints();
 #ifdef YAWN_HAS_ARA
     g_araHost.reset();
 #endif
