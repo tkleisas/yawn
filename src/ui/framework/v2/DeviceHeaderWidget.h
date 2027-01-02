@@ -37,7 +37,10 @@ public:
 
     enum class DeviceType { Instrument, AudioEffect, MidiEffect, Utility };
 
-    DeviceHeaderWidget() { setName("DeviceHeaderWidget"); }
+    DeviceHeaderWidget() {
+        setName("DeviceHeaderWidget");
+        setAutoCaptureOnUnhandledPress(false);
+    }
 
     // ─── Configuration ──────────────────────────────────────────────────
     void setDeviceName(const std::string& name) { m_name = name; }
@@ -57,6 +60,7 @@ public:
     void setOnPresetClick(PresetClickCallback cb)  { m_onPresetClick = std::move(cb); }
     void setOnOpenEditor(ActionCallback cb)         { m_onOpenEditor = std::move(cb); }
     void setEditorButtonVisible(bool v)             { m_showEditor = v; }
+    bool editorButtonVisible() const                { return m_showEditor; }
 
     // ─── Device-type stripe color ──────────────────────────────────────
     Color deviceColor() const {
@@ -100,6 +104,17 @@ public:
     void onLayout(Rect bounds, UIContext& ctx) override {
         Widget::onLayout(bounds, ctx);
         const float x = bounds.x, y = bounds.y, w = bounds.w;
+        if (!m_expanded || w < 96.0f) {
+            // Compact non-overlapping layout for collapsed (60px) strips:
+            // [expand 16px] [bypass 20px] [remove 15px]
+            m_expandBtn = {x + 3,  y + 4, 16.0f, kBtnSize};
+            m_bypassBtn = {x + 20, y + 4, 20.0f, kBtnSize};
+            m_removeBtn = m_removable ? Rect{x + w - 18, y + 4, 15.0f, kBtnSize}
+                                      : Rect{};
+            m_editorBtn = {};
+            m_presetBtn = {};
+            return;
+        }
         m_expandBtn = {x + 4,  y + 4, kBtnSize, kBtnSize};
         m_bypassBtn = {x + 22, y + 4, kBypassW, kBtnSize};
         m_removeBtn = m_removable ? Rect{x + w - 20, y + 4, kBtnSize, kBtnSize}
@@ -141,6 +156,8 @@ public:
 
         auto* tm = ctx.textMetrics;
 
+        const bool compact = (!m_expanded || w < 96.0f);
+
         // Expand/collapse toggle
         const char* tog = m_expanded ? "\xe2\x96\xbc" : "\xe2\x96\xb6";
         if (tm) tm->drawText(r, tog, m_expandBtn.x, m_expandBtn.y,
@@ -151,23 +168,36 @@ public:
         const Color bpBrd = m_bypassed ? pal.borderSubtle : pal.accent;
         const Color bpTxt = m_bypassed ? pal.textDim : pal.textPrimary;
         r.drawRoundedRectWithBorder(
-            m_bypassBtn.x, m_bypassBtn.y, kBypassW, kBtnSize,
+            m_bypassBtn.x, m_bypassBtn.y, m_bypassBtn.w, m_bypassBtn.h,
             4.0f, bpBg, bpBrd, 1.0f);
         if (tm) {
             const char* bpLabel = m_bypassed ? "Off" : "On";
-            const float bpLabelW = tm->textWidth(bpLabel, kFsTiny);
+            const float bpFs = compact ? 12.0f : kFsTiny;
+            const float bpLabelW = tm->textWidth(bpLabel, bpFs);
             tm->drawText(r, bpLabel,
-                          m_bypassBtn.x + (kBypassW - bpLabelW) * 0.5f,
-                          m_bypassBtn.y + 3, kFsTiny, bpTxt);
+                          m_bypassBtn.x + (m_bypassBtn.w - bpLabelW) * 0.5f,
+                          m_bypassBtn.y + 3, bpFs, bpTxt);
         }
 
-        // Device name
-        const Color nameC = m_bypassed ? pal.textDim : pal.textPrimary;
-        const float nameX = x + 22 + kBypassW + 6;
-        if (tm) tm->drawText(r, m_name, nameX, m_expandBtn.y, kFsMed, nameC);
+        // Device name (clipped so long names never overwrite Preset / UI / X)
+        if (!compact) {
+            const Color nameC = m_bypassed ? pal.textDim : pal.textPrimary;
+            const float nameX = m_bypassBtn.x + m_bypassBtn.w + 6.0f;
+            float nameMaxRight = m_removable ? (m_removeBtn.x - 4.0f) : (x + w - 4.0f);
+            if (m_showEditor && m_editorBtn.w > 0)
+                nameMaxRight = std::min(nameMaxRight, m_editorBtn.x - 4.0f);
+            if (m_presetBtn.w > 0)
+                nameMaxRight = std::min(nameMaxRight, m_presetBtn.x - 4.0f);
+            const float nameAvailW = std::max(0.0f, nameMaxRight - nameX);
+            if (tm && nameAvailW > 4.0f) {
+                r.pushClip(nameX, y, nameAvailW, kHeaderH);
+                tm->drawText(r, m_name, nameX, m_expandBtn.y, kFsMed, nameC);
+                r.popClip();
+            }
+        }
 
         // VST3 editor button
-        if (m_showEditor) {
+        if (!compact && m_showEditor && m_editorBtn.w > 0) {
             r.drawRoundedRectWithBorder(
                 m_editorBtn.x, m_editorBtn.y, m_editorBtn.w, m_editorBtn.h,
                 4.0f, pal.controlBg, pal.modulation, 1.0f);
@@ -180,17 +210,21 @@ public:
         }
 
         // Remove button
-        if (m_removable) {
+        if (m_removable && m_removeBtn.w > 0) {
             r.drawRoundedRectWithBorder(
-                m_removeBtn.x, m_removeBtn.y, kBtnSize, kBtnSize,
+                m_removeBtn.x, m_removeBtn.y, m_removeBtn.w, m_removeBtn.h,
                 4.0f, pal.controlBg, pal.borderSubtle, 1.0f);
-            if (tm) tm->drawText(r, "X",
-                                  m_removeBtn.x + 4, m_removeBtn.y + 3,
-                                  kFsSmall, pal.error);
+            if (tm) {
+                const float tw = tm->textWidth("X", kFsSmall);
+                tm->drawText(r, "X",
+                              m_removeBtn.x + (m_removeBtn.w - tw) * 0.5f,
+                              m_removeBtn.y + 3,
+                              kFsSmall, pal.error);
+            }
         }
 
         // Preset drop-down pill.
-        {
+        if (!compact && m_presetBtn.w > 0) {
             r.drawRoundedRectWithBorder(
                 m_presetBtn.x, m_presetBtn.y, m_presetBtn.w, m_presetBtn.h,
                 4.0f, pal.controlBg, pal.border, 1.0f);
@@ -228,35 +262,36 @@ public:
     // ─── Interaction ────────────────────────────────────────────────────
 
     bool onMouseDown(MouseEvent& e) override {
+        if (e.button != MouseButton::Left) return false;
         const float px = e.x, py = e.y;
 
-        LOG_INFO("UI",
-                 "DeviceHeader::onMouseDown click=(%g,%g) presetBtn=(%g,%g,%g,%g) hasCallback=%d",
-                 px, py, m_presetBtn.x, m_presetBtn.y,
-                 m_presetBtn.w, m_presetBtn.h,
-                 static_cast<int>(static_cast<bool>(m_onPresetClick)));
+        // Full-header-height hit test so clicks slightly above/below the
+        // 16px visual pill don't miss the button and trigger drag-to-reorder.
+        auto hitBtn = [this](const Rect& r, float hx, float hy, float padX = 1.0f) -> bool {
+            if (r.w <= 0.0f || r.h <= 0.0f) return false;
+            return hx >= r.x - padX && hx < r.x + r.w + padX
+                && hy >= m_bounds.y && hy < m_bounds.y + m_bounds.h;
+        };
 
-        if (m_showEditor && hitTestRect(m_editorBtn, px, py)) {
+        if (m_removable && hitBtn(m_removeBtn, px, py, 2.0f)) {
+            if (m_onRemove) m_onRemove();
+            return true;
+        }
+        if (m_showEditor && hitBtn(m_editorBtn, px, py, 1.0f)) {
             if (m_onOpenEditor) m_onOpenEditor();
             return true;
         }
-
-        if (hitTestRect(m_expandBtn, px, py)) {
+        if (hitBtn(m_expandBtn, px, py, 1.0f)) {
             m_expanded = !m_expanded;
             if (m_onExpandToggle) m_onExpandToggle(m_expanded);
             return true;
         }
-        if (hitTestRect(m_bypassBtn, px, py)) {
+        if (hitBtn(m_bypassBtn, px, py, 1.0f)) {
             m_bypassed = !m_bypassed;
             if (m_onBypassToggle) m_onBypassToggle(m_bypassed);
             return true;
         }
-        if (m_removable && hitTestRect(m_removeBtn, px, py)) {
-            if (m_onRemove) m_onRemove();
-            return true;
-        }
-        if (m_presetBtn.w > 0 && hitTestRect(m_presetBtn, px, py)) {
-            LOG_INFO("UI", "Preset button HIT!");
+        if (m_presetBtn.w > 0 && hitBtn(m_presetBtn, px, py, 0.0f)) {
             if (m_onPresetClick)
                 m_onPresetClick(m_presetBtn.x, m_presetBtn.y + m_presetBtn.h + 2);
             return true;
@@ -298,7 +333,11 @@ private:
 
     void recomputePresetRect(Rect bounds, UIContext& ctx) {
         const float x = bounds.x, y = bounds.y, w = bounds.w;
-        const float nameX   = x + 22 + kBypassW + 6;
+        if (!m_expanded || w < 96.0f) {
+            m_presetBtn = {};
+            return;
+        }
+        const float nameX   = m_bypassBtn.x + m_bypassBtn.w + 6.0f;
         float nameW = 0;
         float labelW = 0;
         if (ctx.textMetrics) {
@@ -312,15 +351,22 @@ private:
             labelW = static_cast<float>(presetButtonLabel().size()) * 8.0f;
         }
 
-        const float presetX  = nameX + nameW + 8;
-        const float presetH  = kHeaderH - kStripeH - 2;
-        const float presetY  = y + kStripeH + 1;
-        float       presetW  = labelW + 10;
-        const float maxRight = m_showEditor ? (m_editorBtn.x - 4)
-                                            : (m_removable ? (x + w - 24) : (x + w - 4));
-        if (presetX + presetW > maxRight) presetW = maxRight - presetX;
-        if (presetW < 20) presetW = 20;
-        m_presetBtn = {presetX, presetY, presetW, presetH};
+        const float maxRight = (m_showEditor && m_editorBtn.w > 0)
+                                   ? (m_editorBtn.x - 4.0f)
+                                   : (m_removable ? (m_removeBtn.x - 4.0f) : (x + w - 4.0f));
+        const float desiredPresetW = labelW + 10.0f;
+        // Reserve at least 48px for the device name so preset never crushes it,
+        // and hide preset instead of overflowing onto UI / X when too narrow.
+        const float minPresetX = nameX + std::min(nameW + 8.0f, std::max(48.0f, (maxRight - nameX) * 0.55f));
+        const float availW = maxRight - minPresetX;
+        if (availW < 28.0f) {
+            m_presetBtn = {};
+            return;
+        }
+        const float presetH = kHeaderH - kStripeH - 2.0f;
+        const float presetY = y + kStripeH + 1.0f;
+        const float presetW = std::min(desiredPresetW, availW);
+        m_presetBtn = {minPresetX, presetY, presetW, presetH};
     }
 
     static bool hitTestRect(const Rect& r, float px, float py) {

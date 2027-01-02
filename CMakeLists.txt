@@ -512,6 +512,7 @@ yawn_set_warnings(yawn_core)
 target_precompile_headers(yawn_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/pch/yawn_core_pch.h)
 target_include_directories(yawn_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/signalsmith-stretch
     ${minimp3_SOURCE_DIR}
     # stb lives in yawn_core now so stb_image_impl.cpp (and any
     # consumer) can find stb_image.h without platform-specific paths.

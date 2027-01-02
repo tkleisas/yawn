@@ -173,3 +173,110 @@ TEST(Fw2DeviceHeaderTest, ClickOutsideButtonsTriggersDragStart) {
 
     EXPECT_TRUE(dragStarted);
 }
+
+TEST(Fw2DeviceHeaderTest, FullHeaderHeightClicksHitButtonsNotDrag) {
+    DeviceHeaderWidget hdr;
+    hdr.setDeviceName("BokontepVSinger [ARA2]");
+    hdr.setRemovable(true);
+    hdr.setEditorButtonVisible(true);
+    seatHeader(hdr, 300.0f);
+
+    bool dragged = false;
+    int bypassClicks = 0, removeClicks = 0, editorClicks = 0;
+    hdr.setOnDragStart([&]() { dragged = true; });
+    hdr.setOnBypassToggle([&](bool) { ++bypassClicks; });
+    hdr.setOnRemove([&]() { ++removeClicks; });
+    hdr.setOnOpenEditor([&]() { ++editorClicks; });
+
+    // Click near top edge (y=1) and bottom edge (y=22) of Bypass, UI, and Remove
+    auto clickAt = [&](float x, float y) {
+        MouseEvent e;
+        e.x = x; e.y = y;
+        e.button = MouseButton::Left;
+        hdr.dispatchMouseDown(e);
+    };
+    const Rect bp = hdr.bypassBtnRect();
+    const Rect rm = hdr.removeBtnRect();
+    const Rect ed = hdr.editorBtnRect();
+
+    clickAt(bp.x + bp.w * 0.5f, 1.0f);
+    clickAt(bp.x + bp.w * 0.5f, DeviceHeaderWidget::kHeaderH - 1.0f);
+    clickAt(rm.x + rm.w * 0.5f, 1.0f);
+    clickAt(ed.x + ed.w * 0.5f, DeviceHeaderWidget::kHeaderH - 1.0f);
+
+    EXPECT_EQ(bypassClicks, 2);
+    EXPECT_EQ(removeClicks, 1);
+    EXPECT_EQ(editorClicks, 1);
+    EXPECT_FALSE(dragged);
+}
+
+TEST(Fw2DeviceHeaderTest, CollapsedHeaderButtonsDoNotOverlap) {
+    DeviceHeaderWidget hdr;
+    hdr.setDeviceName("Very Long Device Name");
+    hdr.setRemovable(true);
+    hdr.setEditorButtonVisible(true);
+    hdr.setExpanded(false);
+    seatHeader(hdr, 60.0f);
+
+    const Rect ex = hdr.expandBtnRect();
+    const Rect bp = hdr.bypassBtnRect();
+    const Rect rm = hdr.removeBtnRect();
+
+    EXPECT_GT(ex.w, 0.0f);
+    EXPECT_GT(bp.w, 0.0f);
+    EXPECT_GT(rm.w, 0.0f);
+    EXPECT_LE(ex.x + ex.w, bp.x);
+    EXPECT_LE(bp.x + bp.w, rm.x);
+    EXPECT_FLOAT_EQ(hdr.presetBtnRect().w, 0.0f);
+    EXPECT_FLOAT_EQ(hdr.editorBtnRect().w, 0.0f);
+
+    bool removed = false;
+    bool bypassed = false;
+    hdr.setOnRemove([&]() { removed = true; });
+    hdr.setOnBypassToggle([&](bool b) { bypassed = b; });
+
+    MouseEvent e;
+    e.x = rm.x + rm.w * 0.5f;
+    e.y = rm.y + rm.h * 0.5f;
+    e.button = MouseButton::Left;
+    hdr.dispatchMouseDown(e);
+
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(bypassed);
+}
+
+TEST(Fw2DeviceHeaderTest, LongNameNeverOverlapsPresetEditorOrRemove) {
+    DeviceHeaderWidget hdr;
+    hdr.setDeviceName("Super Extremely Long Plugin Name [ARA2]");
+    hdr.setRemovable(true);
+    hdr.setEditorButtonVisible(true);
+    seatHeader(hdr, 220.0f);
+
+    const Rect pr = hdr.presetBtnRect();
+    const Rect ed = hdr.editorBtnRect();
+    const Rect rm = hdr.removeBtnRect();
+
+    EXPECT_LE(ed.x + ed.w, rm.x);
+    if (pr.w > 0.0f) {
+        EXPECT_LE(pr.x + pr.w, ed.x);
+    }
+}
+
+TEST(Fw2DeviceHeaderTest, RightClickDoesNotTriggerButtonsOrDrag) {
+    DeviceHeaderWidget hdr;
+    hdr.setDeviceName("Synth");
+    hdr.setRemovable(true);
+    seatHeader(hdr, 300.0f);
+
+    bool removed = false, dragged = false;
+    hdr.setOnRemove([&]() { removed = true; });
+    hdr.setOnDragStart([&]() { dragged = true; });
+
+    MouseEvent e;
+    e.x = hdr.removeBtnRect().x + 4.0f;
+    e.y = hdr.removeBtnRect().y + 4.0f;
+    e.button = MouseButton::Right;
+    EXPECT_FALSE(hdr.dispatchMouseDown(e));
+    EXPECT_FALSE(removed);
+    EXPECT_FALSE(dragged);
+}

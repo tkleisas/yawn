@@ -460,7 +460,7 @@ public:
         // WarpMode, add the matching label here at the same position.
         m_warpModeDropdown.setItems(std::vector<std::string>{
             "Off", "Auto", "Beats", "Tones", "Texture",
-            "Tones (PGHI)", "Repitch"});
+            "Tones (PGHI)", "Repitch", "Complex"});
         m_warpModeDropdown.setSelectedIndex(static_cast<int>(clip->warpMode));
         m_warpModeDropdown.setOnChange([this](int idx, const std::string&) {
             if (m_clipPtr) {
@@ -681,6 +681,7 @@ public:
 
                 if (!setupAudioEffectDisplay(dw, fx, ref))
                     configureDeviceWidget(dw, ref);
+                wireHeaderCallbacks(dw, ref);
                 dw->setPresetName(fx->currentPresetName());
 
                 snapPoints.push_back(xPos);
@@ -898,7 +899,7 @@ public:
             auto* dw = dwOwn.get();
             dw->setDeviceName(inst->name());
             dw->setDeviceType(DeviceHeaderWidget::DeviceType::Instrument);
-            dw->setRemovable(false);
+            dw->setRemovable(true);
             dw->setExpanded(findPrevExpanded(static_cast<void*>(inst)));
             dw->setBypassed(inst->bypassed());
             if (!setupInstrumentDisplay(dw, inst, ref))
@@ -936,6 +937,7 @@ public:
 
                 if (!setupAudioEffectDisplay(dw, fx, ref))
                     configureDeviceWidget(dw, ref);
+                wireHeaderCallbacks(dw, ref);
                 dw->setPresetName(fx->currentPresetName());
 
                 snapPoints.push_back(xPos);

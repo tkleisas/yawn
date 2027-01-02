@@ -641,20 +641,16 @@ TEST(TimeStretcher, PGHIVibratoDifferenceLargerThanStationary) {
     std::printf("  ratio (vib/stat): %.2f×\n",
                 sDiffRel > 0 ? vDiffRel / sDiffRel : 0.0);
 
-    // PGHI vs classic PV: both should be doing real work
-    // (non-trivial diff), and the diff should NOT be pathological
-    // (e.g., one algorithm dropping output entirely). The exact
-    // ratio between vibrato-diff and stationary-diff varies with
-    // signal content — phase-offset constants between the two
-    // algorithms can dominate the RMS even when the actual
-    // reconstruction is close. We pin the absolute difference is
-    // meaningful (>1%) and PGHI's amplitude is reasonable
-    // (within a factor of 4 of classic PV — both produce
-    // recognizable output).
-    EXPECT_GT(sDiffRel, 0.01)
+    // With Identity Phase Locking in PhaseVocoder, both PV and PGHI preserve
+    // vertical phase coherence on a pure tone, so they agree much more closely
+    // than un-locked PV — while still differing measurably (>0.01%) and more
+    // on vibrato than on a stationary tone.
+    EXPECT_GT(sDiffRel, 1e-4)
         << "PGHI/classic differ trivially on stationary — algorithm degenerate";
-    EXPECT_GT(vDiffRel, 0.01)
+    EXPECT_GT(vDiffRel, 1e-4)
         << "PGHI/classic differ trivially on vibrato — algorithm degenerate";
+    EXPECT_GT(vDiffRel, sDiffRel)
+        << "PGHI/classic should diverge more on vibrato than on a stationary tone";
 }
 
 TEST(TimeStretcher, SpeedRatioClamped) {
@@ -1179,4 +1175,118 @@ TEST_F(WarpPlaybackTest, ShortClipFallsBackFromStretcher) {
     }
     EXPECT_GT(maxVal, 0.01f);
     EXPECT_TRUE(m_engine.isTrackPlaying(0));
+}
+
+TEST(TimeStretcherQuality, ColaUnityGainAcrossRatios) {
+    // Verify PhaseVocoder, PGHI, and Complex maintain near-unity RMS
+    // across 0.5x, 1.0x, and 2.0x stretch ratios (no -6dB / +6dB gain error).
+    const double sr = 48000.0;
+    const int nIn = 48000;
+    std::vector<float> in(nIn);
+    for (int i = 0; i < nIn; ++i)
+        in[i] = 0.5f * std::sin(2.0 * M_PI * 440.0 * i / sr);
+
+    const TimeStretcher::Algorithm algos[] = {
+        TimeStretcher::Algorithm::PhaseVocoder,
+        TimeStretcher::Algorithm::PhaseVocoderPGHI,
+        TimeStretcher::Algorithm::Complex,
+    };
+    const double ratios[] = {0.5, 1.0, 2.0};
+
+    for (auto algo : algos) {
+        for (double ratio : ratios) {
+            TimeStretcher ts;
+            ts.init(sr, 4096, algo);
+            ts.setSpeedRatio(ratio);
+
+            std::vector<float> out(32768, 0.0f);
+            int totalOut = 0;
+            int inPos = 0;
+            while (inPos + 4096 <= nIn && totalOut + 2048 <= static_cast<int>(out.size())) {
+                ts.resetInputPosition();
+                int consumed = 0;
+                int prod = ts.process(in.data() + inPos, std::min(4096, nIn - inPos),
+                                      out.data() + totalOut, 2048, consumed);
+                if (prod <= 0 || consumed <= 0) break;
+                totalOut += prod;
+                inPos += consumed;
+            }
+            ASSERT_GT(totalOut, 6000);
+            // Measure steady-state RMS (skip initial OLA warmup)
+            double sumSq = 0.0;
+            int count = 0;
+            for (int i = 3072; i < totalOut - 512; ++i) {
+                sumSq += out[i] * out[i];
+                ++count;
+            }
+            double rms = std::sqrt(sumSq / std::max(1, count));
+            // Input RMS of 0.5 * sin is 0.3536; expect within ~2 dB [0.27, 0.45]
+            EXPECT_GT(rms, 0.27) << "algo=" << int(algo) << " ratio=" << ratio;
+            EXPECT_LT(rms, 0.45) << "algo=" << int(algo) << " ratio=" << ratio;
+        }
+    }
+}
+
+TEST(TimeStretcherQuality, StereoLinkedPreservesIdenticalChannels) {
+    // Stereo-linked processStereo on identical L/R input must produce identical L/R output
+    // (zero inter-channel phase drift or WSOLA offset divergence).
+    const double sr = 48000.0;
+    const int nIn = 24000;
+    std::vector<float> inL(nIn), inR(nIn);
+    for (int i = 0; i < nIn; ++i) {
+        float s = 0.4f * std::sin(2.0 * M_PI * 330.0 * i / sr)
+                + 0.2f * std::sin(2.0 * M_PI * 660.0 * i / sr);
+        inL[i] = s;
+        inR[i] = s;
+    }
+
+    const TimeStretcher::Algorithm algos[] = {
+        TimeStretcher::Algorithm::WSOLA,
+        TimeStretcher::Algorithm::PhaseVocoder,
+        TimeStretcher::Algorithm::PhaseVocoderPGHI,
+        TimeStretcher::Algorithm::Complex,
+    };
+    for (auto algo : algos) {
+        TimeStretcher ts;
+        ts.init(sr, 4096, algo);
+        ts.setSpeedRatio(0.75);
+
+        std::vector<float> outL(16384, 0.0f), outR(16384, 0.0f);
+        int consumed = 0;
+        int prod = ts.processStereo(inL.data(), inR.data(), nIn,
+                                    outL.data(), outR.data(), 8192, consumed);
+        ASSERT_GT(prod, 2048);
+        float maxDiff = 0.0f;
+        for (int i = 0; i < prod; ++i)
+            maxDiff = std::max(maxDiff, std::abs(outL[i] - outR[i]));
+        EXPECT_LT(maxDiff, 1e-4f) << "Stereo channels diverged for algo=" << int(algo);
+    }
+}
+
+TEST_F(WarpPlaybackTest, ComplexModePlaysStereoClipThroughClipEngine) {
+    auto clip = makeWarpClip(2, 48000);
+    for (int i = 0; i < 48000; ++i) {
+        float s = 0.5f * std::sin(2.0 * M_PI * 440.0 * i / 48000.0);
+        clip->buffer->channelData(0)[i] = s;
+        clip->buffer->channelData(1)[i] = s * 0.8f;
+    }
+    clip->warpMode = WarpMode::Complex;
+    clip->originalBPM = 120.0;
+    clip->looping = true;
+
+    m_transport.setBPM(90.0); // 0.75x stretch
+    m_engine.scheduleClip(0, 0, clip.get(), QuantizeMode::None);
+
+    std::vector<float> out(512 * 2, 0.0f);
+    float peakL = 0.0f, peakR = 0.0f;
+    for (int b = 0; b < 16; ++b) {
+        std::fill(out.begin(), out.end(), 0.0f);
+        m_engine.processTrackToBuffer(0, out.data(), 512, 2);
+        for (int i = 0; i < 512; ++i) {
+            peakL = std::max(peakL, std::abs(out[i * 2]));
+            peakR = std::max(peakR, std::abs(out[i * 2 + 1]));
+        }
+    }
+    EXPECT_GT(peakL, 0.25f);
+    EXPECT_GT(peakR, 0.20f);
 }

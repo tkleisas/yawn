@@ -25,7 +25,8 @@ enum class WarpMode : uint8_t {
                  //   PV. Slightly higher CPU cost; same latency as
                  //   classic PV. Per-clip choice — leave existing
                  //   projects on Tones / Texture untouched.
-    Repitch      // Simple resampling (changes pitch with tempo)
+    Repitch,     // Simple resampling (changes pitch with tempo)
+    Complex      // Studio-grade stereo-linked spectral stretch (Signalsmith Stretch)
 };
 
 } // namespace audio

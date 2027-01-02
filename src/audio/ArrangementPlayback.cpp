@@ -165,30 +165,58 @@ bool ArrangementPlayback::fillStretch(ArrTrackState& st, const ArrClipRef& clip,
     // fallback keeps tests/standalone use allocation-correct (a
     // one-time alloc, never per-block).
     constexpr int kGather = 4096;
-    if (static_cast<int>(m_stretchGather.size()) < kGather)
-        m_stretchGather.assign(kGather, 0.0f);
-    float* gather = m_stretchGather.data();
+    if (static_cast<int>(m_stretchGather.size()) < kGather * 2)
+        m_stretchGather.assign(kGather * 2, 0.0f);
+    float* gatherL = m_stretchGather.data();
+    float* gatherR = m_stretchGather.data() + kGather;
 
     int consumed0 = 0;
-    for (int ch = 0; ch < sc; ++ch) {
-        const int srcCh = std::min(ch, bufCh - 1);
+    if (sc >= 2 && bufCh >= 2) {
         int gathered = 0;
         for (int s = 0; s < kGather; ++s) {
             const int f = srcStart + s;
             if (f >= totalFrames) break;
-            gather[s] = buf.sample(srcCh, f);
+            gatherL[s] = buf.sample(0, f);
+            gatherR[s] = buf.sample(1, f);
             ++gathered;
         }
-        if (gathered == 0) break;
-        st.arrStretch[ch].resetInputPosition();
-        const int cap = static_cast<int>(st.arrStretchOut[ch].size());
-        std::memset(st.arrStretchOut[ch].data(), 0, cap * sizeof(float));
-        int consumed = 0;
-        const int produced = st.arrStretch[ch].process(
-            gather, gathered, st.arrStretchOut[ch].data(), cap, consumed);
-        st.arrStretchAvail[ch] = produced;
-        st.arrStretchRead[ch]  = 0;
-        if (ch == 0) consumed0 = consumed;
+        if (gathered > 0) {
+            st.arrStretch[0].resetInputPosition();
+            const int cap = static_cast<int>(std::min(st.arrStretchOut[0].size(),
+                                                      st.arrStretchOut[1].size()));
+            std::memset(st.arrStretchOut[0].data(), 0, cap * sizeof(float));
+            std::memset(st.arrStretchOut[1].data(), 0, cap * sizeof(float));
+            int consumed = 0;
+            const int produced = st.arrStretch[0].processStereo(
+                gatherL, gatherR, gathered,
+                st.arrStretchOut[0].data(), st.arrStretchOut[1].data(), cap, consumed);
+            st.arrStretchAvail[0] = produced;
+            st.arrStretchAvail[1] = produced;
+            st.arrStretchRead[0]  = 0;
+            st.arrStretchRead[1]  = 0;
+            consumed0 = consumed;
+        }
+    } else {
+        for (int ch = 0; ch < sc; ++ch) {
+            const int srcCh = std::min(ch, bufCh - 1);
+            int gathered = 0;
+            for (int s = 0; s < kGather; ++s) {
+                const int f = srcStart + s;
+                if (f >= totalFrames) break;
+                gatherL[s] = buf.sample(srcCh, f);
+                ++gathered;
+            }
+            if (gathered == 0) break;
+            st.arrStretch[ch].resetInputPosition();
+            const int cap = static_cast<int>(st.arrStretchOut[ch].size());
+            std::memset(st.arrStretchOut[ch].data(), 0, cap * sizeof(float));
+            int consumed = 0;
+            const int produced = st.arrStretch[ch].process(
+                gatherL, gathered, st.arrStretchOut[ch].data(), cap, consumed);
+            st.arrStretchAvail[ch] = produced;
+            st.arrStretchRead[ch]  = 0;
+            if (ch == 0) consumed0 = consumed;
+        }
     }
     // Advance the shared source position; guard against a zero-consume stall.
     st.arrStretchSrcPos += (consumed0 > 0) ? consumed0 : 1.0;

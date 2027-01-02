@@ -485,3 +485,69 @@ TEST(AudioEngineQuiesce, ConsumedCounterIsMonotonicAcrossPumps) {
         EXPECT_EQ(engine.cmdsConsumedForTest(), engine.cmdsProducedForTest());
     }
 }
+
+namespace {
+class TestToneEffect : public yawn::effects::AudioEffect {
+public:
+    void init(double sr, int) override { m_sr = sr; }
+    void reset() override { m_phase = 0.0; }
+    void process(float* buf, int numFrames, int numCh) override {
+        for (int i = 0; i < numFrames; ++i) {
+            float s = 0.5f * static_cast<float>(std::sin(m_phase));
+            m_phase += 2.0 * 3.14159265358979323846 * 440.0 / m_sr;
+            for (int c = 0; c < numCh; ++c) buf[i * numCh + c] = s;
+        }
+    }
+    const char* name() const override { return "TestTone"; }
+    const char* id() const override { return "test_tone"; }
+    int parameterCount() const override { return 0; }
+    const yawn::effects::ParameterInfo& parameterInfo(int) const override {
+        static const yawn::effects::ParameterInfo p{};
+        return p;
+    }
+    float getParameter(int) const override { return 0.0f; }
+    void setParameter(int, float) override {}
+private:
+    double m_sr = 44100.0;
+    double m_phase = 0.0;
+};
+} // namespace
+
+TEST(AudioEngineResample, CapturesPostFxAudioFromSourceTrack) {
+    AudioEngine engine;
+    // Track 0 (Audio 1) has an insert effect that generates a 440 Hz tone
+    // even with no clip playing (same pattern as BokontepVSinger).
+    auto fx = std::make_unique<TestToneEffect>();
+    fx->init(engine.sampleRate(), 256);
+    engine.mixer().trackEffects(0).append(std::move(fx));
+
+    // Track 1 (Audio 2) resamples from Track 0, armed for recording.
+    engine.prepareRecording(1);
+    engine.sendCommand(SetTrackTypeMsg{0, 0});
+    engine.sendCommand(SetTrackTypeMsg{1, 0});
+    engine.sendCommand(SetResampleSourceMsg{1, 0});
+    engine.sendCommand(SetTrackArmedMsg{1, true});
+    engine.sendCommand(StartAudioRecordMsg{1, 0, false, 0, QuantizeMode::None});
+
+    // Pump 16 blocks (4096 frames > 2048 min frames).
+    for (int b = 0; b < 16; ++b) {
+        engine.pumpInputForTest(nullptr, 256);
+    }
+
+    engine.sendCommand(StopAudioRecordMsg{1, QuantizeMode::None});
+    engine.pumpInputForTest(nullptr, 256);
+
+    const auto& rec = engine.recordedAudioData(1);
+    ASSERT_TRUE(rec.ready.load(std::memory_order_acquire));
+    ASSERT_GE(rec.frameCount, 2048);
+    ASSERT_EQ(rec.channels, 2);
+
+    const int64_t stride = (rec.strideFrames > 0) ? rec.strideFrames : rec.frameCount;
+    float peakL = 0.0f, peakR = 0.0f;
+    for (int64_t f = 0; f < rec.frameCount; ++f) {
+        peakL = std::max(peakL, std::abs(rec.buffer[f]));
+        peakR = std::max(peakR, std::abs(rec.buffer[stride + f]));
+    }
+    EXPECT_GT(peakL, 0.4f) << "Resampled left channel should capture Track 0 post-FX output";
+    EXPECT_GT(peakR, 0.4f) << "Resampled right channel should capture Track 0 post-FX output";
+}

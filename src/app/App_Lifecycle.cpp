@@ -1193,11 +1193,69 @@ bool App::init() {
                     }, ""});
                 break;
             }
+            case ui::fw2::DetailPanelWidget::DeviceType::Instrument: {
+                if (m_detailTarget != DetailTarget::Track) break;
+                int t = m_selectedTrack;
+                if (t < 0 || t >= m_project.numTracks()) break;
+                auto* inst = m_audioEngine.instrument(t);
+                if (!inst) break;
+                std::string instName = inst->name();
+#ifdef YAWN_HAS_VST3
+                std::string vstModPath, vstClassId;
+                if (auto* vsti = dynamic_cast<vst3::VST3Instrument*>(inst)) {
+                    vstModPath = vsti->modulePath();
+                    vstClassId = vsti->classIDString();
+                    auto* deadInst = vsti->instance();
+                    m_vst3Editors.erase(
+                        std::remove_if(m_vst3Editors.begin(), m_vst3Editors.end(),
+                            [deadInst](const auto& ed) {
+                                return ed && ed->instance() == deadInst;
+                            }),
+                        m_vst3Editors.end());
+                }
+#endif
+                m_audioEngine.setInstrument(t, nullptr);
+                LOG_INFO("Audio", "Removed instrument '%s' from track %d", instName.c_str(), t + 1);
+                m_undoManager.push({"Remove Instrument",
+                    [this, t, instName
+#ifdef YAWN_HAS_VST3
+                     , vstModPath, vstClassId
+#endif
+                    ]{
+                        std::unique_ptr<instruments::Instrument> restored;
+#ifdef YAWN_HAS_VST3
+                        if (!vstModPath.empty() && !vstClassId.empty())
+                            restored = std::make_unique<vst3::VST3Instrument>(vstModPath, vstClassId);
+#endif
+                        if (!restored) restored = createInstrumentByName(instName);
+                        if (restored) m_audioEngine.setInstrument(t, std::move(restored));
+                        m_detailPanel->clear(); markDirty();
+                    },
+                    [this, t]{
+                        m_audioEngine.setInstrument(t, nullptr);
+                        m_detailPanel->clear(); markDirty();
+                    }, ""});
+                break;
+            }
             case ui::fw2::DetailPanelWidget::DeviceType::AudioFx: {
                 auto* chain = getAudioFxChain();
                 if (!chain) break;
                 auto* fx = chain->effectAt(chainIndex);
                 std::string fxName = fx ? fx->name() : "";
+#ifdef YAWN_HAS_VST3
+                std::string vstModPath, vstClassId;
+                if (auto* vstFx = dynamic_cast<vst3::VST3Effect*>(fx)) {
+                    vstModPath = vstFx->modulePath();
+                    vstClassId = vstFx->classIDString();
+                    auto* deadInst = vstFx->instance();
+                    m_vst3Editors.erase(
+                        std::remove_if(m_vst3Editors.begin(), m_vst3Editors.end(),
+                            [deadInst](const auto& ed) {
+                                return ed && ed->instance() == deadInst;
+                            }),
+                        m_vst3Editors.end());
+                }
+#endif
                 chain->removeRetired(chainIndex);
 
                 // Capture target state for undo
@@ -1219,8 +1277,17 @@ bool App::init() {
                     ? "Remove Return Effect" : "Remove Master Effect";
 
                 m_undoManager.push({label,
-                    [this, resolveChain, chainIndex, fxName]{
-                        auto inst = createAudioEffectByName(fxName);
+                    [this, resolveChain, chainIndex, fxName
+#ifdef YAWN_HAS_VST3
+                     , vstModPath, vstClassId
+#endif
+                    ]{
+                        std::unique_ptr<effects::AudioEffect> inst;
+#ifdef YAWN_HAS_VST3
+                        if (!vstModPath.empty() && !vstClassId.empty())
+                            inst = std::make_unique<vst3::VST3Effect>(vstModPath, vstClassId);
+#endif
+                        if (!inst) inst = createAudioEffectByName(fxName);
                         if (inst) {
                             if (auto* c = resolveChain()) c->insert(chainIndex, std::move(inst));
                         }

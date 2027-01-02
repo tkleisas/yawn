@@ -67,7 +67,9 @@ struct TrackStretcher {
         // WSOLA. Existing projects with Tones / Texture stay on
         // the classic PV — PGHI is opt-in per clip.
         TimeStretcher::Algorithm algo;
-        if (mode == WarpMode::TonesPGHI) {
+        if (mode == WarpMode::Complex) {
+            algo = TimeStretcher::Algorithm::Complex;
+        } else if (mode == WarpMode::TonesPGHI) {
             algo = TimeStretcher::Algorithm::PhaseVocoderPGHI;
         } else if (mode == WarpMode::Tones || mode == WarpMode::Texture) {
             algo = TimeStretcher::Algorithm::PhaseVocoder;

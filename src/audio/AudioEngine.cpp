@@ -732,8 +732,8 @@ void AudioEngine::prepareRecording(int track) {
     constexpr int64_t kMaxRecSec = 300;
     const int64_t maxFrames = static_cast<int64_t>(
         m_config.sampleRate * kMaxRecSec);
-    const size_t need = static_cast<size_t>(
-        std::max(1, m_config.inputChannels)) * maxFrames;
+    const int recCh = std::max({1, m_config.inputChannels, m_config.outputChannels});
+    const size_t need = static_cast<size_t>(recCh) * maxFrames;
     if (ars.buffer.size() < need)
         ars.buffer.resize(need, 0.0f);
 
@@ -1297,8 +1297,10 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
         }
 
         // Render instrument into track buffer (adds to existing audio)
-        inst->process(m_trackBufferPtrs[t], nf, nc,
-                      m_trackMidiBuffers[t]);
+        if (!inst->bypassed()) {
+            inst->process(m_trackBufferPtrs[t], nf, nc,
+                          m_trackMidiBuffers[t]);
+        }
         m_trackMidiBuffers[t].clear();
     }
 
@@ -1535,7 +1537,7 @@ void AudioEngine::processAudio(const float* input, float* output, unsigned long 
             int src = m_trackResampleSource[t];
             if (src < 0 || src >= kMaxTracks) continue;
             auto& ars = m_audioRecordStates[t];
-            if (!ars.recording || !m_trackArmed[t]) continue;
+            if (!ars.recording || ars.pendingStart || !m_trackArmed[t]) continue;
 
             int64_t remaining = ars.maxFrames - ars.recordedFrames;
             if (remaining <= 0) {
@@ -1691,7 +1693,9 @@ void AudioEngine::startAudioRecord(int trackIndex, int sceneIndex, bool overdub,
     ars.targetScene = sceneIndex;
     ars.overdub = overdub;
     ars.targetLengthBars = recordLengthBars;
-    ars.channels = m_config.inputChannels;
+    ars.channels = (m_trackResampleSource[trackIndex] >= 0)
+                       ? std::max(1, m_config.outputChannels)
+                       : std::max(1, m_config.inputChannels);
     // Buffer sized BEFORE recording=true so the UI thread, which polls
     // liveAudioRecording() each frame, never sees recording==true while
     // ars.buffer is mid-resize. Allocates only as a fallback — App calls
@@ -1848,6 +1852,27 @@ void AudioEngine::processCommands() {
                 // A seek makes every parked at-beat note musically stale —
                 // drop them (docs/live-coding.md §3.2 transport rules).
                 flushScheduledNotes();
+                // If any track is recording and waiting on a future quantized
+                // startTargetBeat, seeking backwards would stall capture until
+                // that old beat is reached again — punch in immediately from
+                // the new seek position instead.
+                const double seekBeat = m_transport.positionInBeats();
+                for (int t = 0; t < kMaxTracks; ++t) {
+                    if (m_audioRecordStates[t].recording &&
+                        m_audioRecordStates[t].pendingStart &&
+                        !m_audioRecordStates[t].startAfterCountIn &&
+                        seekBeat < m_audioRecordStates[t].startTargetBeat) {
+                        m_audioRecordStates[t].pendingStart = false;
+                        m_audioRecordStates[t].recordStartBeat = seekBeat;
+                    }
+                    if (m_trackRecordStates[t].recording &&
+                        m_trackRecordStates[t].pendingStart &&
+                        !m_trackRecordStates[t].startAfterCountIn &&
+                        seekBeat < m_trackRecordStates[t].startTargetBeat) {
+                        m_trackRecordStates[t].pendingStart = false;
+                        m_trackRecordStates[t].recordStartBeat = seekBeat;
+                    }
+                }
             }
             else if constexpr (std::is_same_v<T, TestToneMsg>) {
                 m_testTone.enabled = msg.enabled;
@@ -2057,7 +2082,9 @@ void AudioEngine::processCommands() {
                             }
                         }
                     }
+                    const bool wasCountingIn = m_transport.isCountingIn();
                     m_transport.stopRecording();
+                    if (wasCountingIn) m_transport.stop();
                 }
             }
             else if constexpr (std::is_same_v<T, TransportSetCountInMsg>) {

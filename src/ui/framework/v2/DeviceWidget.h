@@ -358,8 +358,9 @@ public:
         constexpr float kExpand = 16.0f, kBypass = 24.0f, kRemove = 24.0f;
         constexpr float kPresetW = 72.0f;  // "Preset ▾" at kFsSmall
         constexpr float kGutters = 4 + 2 + 6 + 8 + 4;  // small paddings
+        const float editorW = m_header.editorButtonVisible() ? 34.0f : 0.0f;
         const float nameW = static_cast<float>(m_deviceName.size()) * 12.0f;
-        return kExpand + kBypass + nameW + kPresetW + kRemove + kGutters;
+        return kExpand + kBypass + nameW + kPresetW + editorW + kRemove + kGutters;
     }
 
     float preferredWidth() const {

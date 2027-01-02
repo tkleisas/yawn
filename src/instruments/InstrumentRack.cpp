@@ -70,8 +70,10 @@ void InstrumentRack::process(float* buffer, int numFrames, int numChannels,
         // Clear chain scratch buffer and render
         std::memset(m_chainBufPtrs[c], 0,
                     numFrames * numChannels * sizeof(float));
-        chain.instrument->process(
-            m_chainBufPtrs[c], numFrames, numChannels, m_chainMidi[c]);
+        if (!chain.instrument->bypassed()) {
+            chain.instrument->process(
+                m_chainBufPtrs[c], numFrames, numChannels, m_chainMidi[c]);
+        }
 
         // Per-chain fx — process the scratch buffer in place after
         // the instrument fills it but BEFORE we apply chain

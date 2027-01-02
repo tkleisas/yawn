@@ -16,6 +16,7 @@ const char* warpModeName(WarpMode m) {
         case WarpMode::Texture:    return "Texture (classic PV)";
         case WarpMode::TonesPGHI:  return "Tones (PGHI)";
         case WarpMode::Repitch:    return "Repitch";
+        case WarpMode::Complex:    return "Complex (Signalsmith)";
     }
     return "?";
 }
@@ -271,6 +272,7 @@ void ClipEngine::processTrack(int trackIndex, float* output, int numFrames, int 
                                 clip.warpMode == WarpMode::Tones ||
                                 clip.warpMode == WarpMode::Texture ||
                                 clip.warpMode == WarpMode::TonesPGHI ||
+                                clip.warpMode == WarpMode::Complex ||
                                 clip.warpMode == WarpMode::Auto);
 
     if (!pitchPreservingMode && (clip.transposeSemitones != 0 || clip.detuneCents != 0)) {
@@ -479,6 +481,7 @@ void ClipEngine::processTrackStretched(int trackIndex, float* output, int numFra
     }
 
     float monoIn[4096];
+    float monoInR[4096];
 
     // For each channel, ensure we have enough output buffered.
     // With pitch shift, we consume pitchRatio stretcher frames per output frame.
@@ -487,17 +490,20 @@ void ClipEngine::processTrackStretched(int trackIndex, float* output, int numFra
     // Save position before channel loop — all channels must read from the same clip position
     double inputPos = pos;
 
-    for (int ch = 0; ch < numChannels; ++ch) {
-        int srcCh = (ch < bufChannels) ? ch : (bufChannels - 1);
-        int strCh = (ch < stretcherCh) ? ch : (stretcherCh - 1);
-        auto& str = stretcher.stretchers[strCh];
-
-        // Each channel starts from the same position
+    if (numChannels >= 2 && bufChannels >= 2) {
+        // Stereo-linked path: uses stretchers[0].processStereo() so L and R
+        // share the exact same WSOLA offset / PV/PGHI phase rotation (zero
+        // stereo image collapse or inter-channel phase drift).
+        auto& str = stretcher.stretchers[0];
         double chPos = inputPos;
 
-        // Produce enough output in the intermediate buffer
-        while (stretcher.outBufAvail[ch] - static_cast<int>(stretcher.resamplePos[ch]) < neededStretcherFrames) {
-            // Gather input from clip at current position
+        auto minAvail = [&]() {
+            int a0 = stretcher.outBufAvail[0] - static_cast<int>(stretcher.resamplePos[0]);
+            int a1 = stretcher.outBufAvail[1] - static_cast<int>(stretcher.resamplePos[1]);
+            return std::min(a0, a1);
+        };
+
+        while (minAvail() < neededStretcherFrames) {
             int gatherStart = static_cast<int>(chPos);
             int gathered = 0;
             int gatherPos = gatherStart;
@@ -514,39 +520,103 @@ void ClipEngine::processTrackStretched(int trackIndex, float* output, int numFra
                 int toCopy = std::min(avail, maxGather - gathered);
                 for (int s = 0; s < toCopy; ++s) {
                     int frame = gatherPos + s;
-                    monoIn[gathered + s] = (frame < bufFrames) ? buffer.sample(srcCh, frame) : 0.0f;
+                    monoIn[gathered + s]  = (frame < bufFrames) ? buffer.sample(0, frame) : 0.0f;
+                    monoInR[gathered + s] = (frame < bufFrames) ? buffer.sample(1, frame) : 0.0f;
                 }
                 gathered += toCopy;
                 gatherPos += toCopy;
             }
 
-            if (gathered == 0) break; // no more input
+            if (gathered == 0) break;
 
-            // Reset input position so stretcher reads from start of monoIn
             str.resetInputPosition();
 
-            // Zero the output region for overlap-add (phase vocoder uses +=)
-            int outSpace = TrackStretcher::kOutBufSize - stretcher.outBufAvail[ch];
+            int outSpace0 = TrackStretcher::kOutBufSize - stretcher.outBufAvail[0];
+            int outSpace1 = TrackStretcher::kOutBufSize - stretcher.outBufAvail[1];
+            int outSpace = std::min(outSpace0, outSpace1);
             if (outSpace <= 0) break;
-            float* outPtr = stretcher.outBuf[ch].data() + stretcher.outBufAvail[ch];
-            std::memset(outPtr, 0, outSpace * sizeof(float));
+            float* outPtr0 = stretcher.outBuf[0].data() + stretcher.outBufAvail[0];
+            float* outPtr1 = stretcher.outBuf[1].data() + stretcher.outBufAvail[1];
+            std::memset(outPtr0, 0, outSpace * sizeof(float));
+            std::memset(outPtr1, 0, outSpace * sizeof(float));
 
             int consumed = 0;
-            int produced = str.process(monoIn, gathered, outPtr, outSpace, consumed);
-            stretcher.outBufAvail[ch] += produced;
+            int produced = str.processStereo(monoIn, monoInR, gathered,
+                                             outPtr0, outPtr1, outSpace, consumed);
+            stretcher.outBufAvail[0] += produced;
+            stretcher.outBufAvail[1] += produced;
 
-            // Advance this channel's position
             if (consumed > 0) {
                 chPos += consumed;
                 while (chPos >= loopEnd && clip.looping)
                     chPos -= (loopEnd - loopStart);
             }
 
-            if (produced == 0) break; // stretcher can't produce more
+            if (produced == 0) break;
         }
+        pos = chPos;
+    } else {
+        for (int ch = 0; ch < numChannels; ++ch) {
+            int srcCh = (ch < bufChannels) ? ch : (bufChannels - 1);
+            int strCh = (ch < stretcherCh) ? ch : (stretcherCh - 1);
+            auto& str = stretcher.stretchers[strCh];
 
-        // Track the shared position from channel 0
-        if (ch == 0) pos = chPos;
+            // Each channel starts from the same position
+            double chPos = inputPos;
+
+            // Produce enough output in the intermediate buffer
+            while (stretcher.outBufAvail[ch] - static_cast<int>(stretcher.resamplePos[ch]) < neededStretcherFrames) {
+                // Gather input from clip at current position
+                int gatherStart = static_cast<int>(chPos);
+                int gathered = 0;
+                int gatherPos = gatherStart;
+                int maxGather = 4096;
+
+                while (gathered < maxGather) {
+                    if (gatherPos >= static_cast<int>(loopEnd)) {
+                        if (clip.looping)
+                            gatherPos = static_cast<int>(loopStart);
+                        else
+                            break;
+                    }
+                    int avail = static_cast<int>(loopEnd) - gatherPos;
+                    int toCopy = std::min(avail, maxGather - gathered);
+                    for (int s = 0; s < toCopy; ++s) {
+                        int frame = gatherPos + s;
+                        monoIn[gathered + s] = (frame < bufFrames) ? buffer.sample(srcCh, frame) : 0.0f;
+                    }
+                    gathered += toCopy;
+                    gatherPos += toCopy;
+                }
+
+                if (gathered == 0) break; // no more input
+
+                // Reset input position so stretcher reads from start of monoIn
+                str.resetInputPosition();
+
+                // Zero the output region for overlap-add (phase vocoder uses +=)
+                int outSpace = TrackStretcher::kOutBufSize - stretcher.outBufAvail[ch];
+                if (outSpace <= 0) break;
+                float* outPtr = stretcher.outBuf[ch].data() + stretcher.outBufAvail[ch];
+                std::memset(outPtr, 0, outSpace * sizeof(float));
+
+                int consumed = 0;
+                int produced = str.process(monoIn, gathered, outPtr, outSpace, consumed);
+                stretcher.outBufAvail[ch] += produced;
+
+                // Advance this channel's position
+                if (consumed > 0) {
+                    chPos += consumed;
+                    while (chPos >= loopEnd && clip.looping)
+                        chPos -= (loopEnd - loopStart);
+                }
+
+                if (produced == 0) break; // stretcher can't produce more
+            }
+
+            // Track the shared position from channel 0
+            if (ch == 0) pos = chPos;
+        }
     }
 
     // Read from intermediate buffers with pitch-shift resampling
