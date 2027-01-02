@@ -180,7 +180,7 @@ public:
         auto& pi = parameterInfo(index);
         m_params[index] = std::clamp(value, pi.minValue, pi.maxValue);
         if (index == kBands || index == kBandwidth || index == kFormantShift)
-            initBands();
+            m_bandsDirty.store(true, std::memory_order_release);
     }
 
 private:
@@ -191,21 +191,17 @@ private:
     };
 
     struct BandState {
-        // Modulator-side bandpass + envelope followers, split L/R so
-        // a stereo modulator (sidechain or live input) drives the
-        // carrier ducking asymmetrically — the vocoded output then
-        // preserves the modulator's stereo image. Carrier-side
-        // bandpass is also split L/R so per-voice detune (kCarrierDetune)
-        // can produce a genuinely stereo carrier signal; with detune=0
-        // the L and R carrier signals are identical and the two
-        // biquads produce identical output (output collapses to the
-        // pre-3.2 mono-carrier behaviour exactly). Coefficients are
-        // shared between sides — only the z1/z2 biquad memory is
-        // independent so the channels filter without crosstalk.
-        BiquadState modBQ_L;
-        BiquadState modBQ_R;
-        BiquadState carrBQ_L;
-        BiquadState carrBQ_R;
+        // 4-pole (24 dB/oct) cascaded constant-0dB-peak bandpass per band
+        // (two 2-pole stages in series for both modulator analysis and carrier
+        // synthesis, split L/R for true stereo image preservation).
+        BiquadState modBQ1_L;
+        BiquadState modBQ2_L;
+        BiquadState modBQ1_R;
+        BiquadState modBQ2_R;
+        BiquadState carrBQ1_L;
+        BiquadState carrBQ2_L;
+        BiquadState carrBQ1_R;
+        BiquadState carrBQ2_R;
         float envLevel_L = 0.0f;
         float envLevel_R = 0.0f;
     };
@@ -228,12 +224,13 @@ private:
         Envelope ampEnv;
     };
 
-    // ── Biquad bandpass design ──
-    void designBandpass(BiquadState& bq, float freq, float q) const;
+    // ── Biquad filter design ──
+    void designBandpass(BiquadState& bq, float freq, float q, bool resetMem) const;
+    void designHighpass(BiquadState& bq, float freq, float q, bool resetMem) const;
     float biquadProcess(float in, BiquadState& bq) const;
 
-    // ── Band initialization ──
-    void initBands();
+    // ── Band initialization / coefficient update ──
+    void initBands(bool resetMem = true);
 
     // ── Carrier oscillator ──
     // `phase` is updated by `inc` after sampling. Per-side detune is
@@ -298,6 +295,17 @@ private:
     // integrator memory.
     float m_outFilterIcL[2] = {};
     float m_outFilterIcR[2] = {};
+
+    // High-pass filter (>3.8 kHz) for unvoiced/sibilant consonant noise
+    // injection (stereo-independent) + smoothed sibilance envelope.
+    BiquadState m_unvoicedHP_L;
+    BiquadState m_unvoicedHP_R;
+    float m_unvoicedEnv = 0.0f;
+
+    // Deferred audio-thread band coefficient update flag (avoids UI-thread
+    // data races and click-inducing memory clears while tweaking knobs).
+    std::atomic<bool> m_bandsDirty{true};
+    float m_bandQ = 3.0f;
 
     // Atomic peak |modSig| seen during process(), drained by the UI
     // via consumeModulatorLevel(). Allows the display panel to render

@@ -1553,6 +1553,64 @@ TEST(Vocoder, ParameterGetSet) {
     EXPECT_FLOAT_EQ(vc.getParameter(Vocoder::kFormantShift), -12.0f);
 }
 
+TEST(Vocoder, BandwidthAndFormantSweepStayBounded) {
+    Vocoder vc;
+    vc.init(48000.0, 256);
+    vc.setParameter(Vocoder::kModSource, 1.0f); // Formant A
+    vc.setParameter(Vocoder::kAmpAttack, 1.0f);
+
+    MidiBuffer noteOn = makeNoteOn(48, 120);
+    MidiBuffer empty;
+    std::vector<float> buf(256 * 2, 0.0f);
+    vc.process(buf.data(), 256, 2, noteOn);
+
+    // Sweep Bandwidth & FormantShift mid-stream — previously blew up (+45 dB)
+    // and zeroed filter memory from the UI thread.
+    const float bws[] = {0.2f, 0.6f, 1.0f, 1.5f, 2.0f};
+    const float shifts[] = {-12.0f, -5.0f, 0.0f, 7.0f, 12.0f};
+    for (int i = 0; i < 5; ++i) {
+        vc.setParameter(Vocoder::kBandwidth, bws[i]);
+        vc.setParameter(Vocoder::kFormantShift, shifts[i]);
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        vc.process(buf.data(), 256, 2, empty);
+        float peak = 0.0f;
+        for (float s : buf) {
+            ASSERT_TRUE(std::isfinite(s));
+            peak = std::max(peak, std::abs(s));
+        }
+        EXPECT_GT(peak, 0.005f) << "Vocoder collapsed at bw=" << bws[i];
+        EXPECT_LE(peak, 1.05f)  << "Vocoder clipped/blew up at bw=" << bws[i];
+    }
+}
+
+TEST(Vocoder, ModulatorMetersRespondWithoutMidiKeys) {
+    Vocoder vc;
+    vc.init(48000.0, 256);
+    vc.setParameter(Vocoder::kModSource, 6.0f); // Sidechain
+
+    std::vector<float> sc(256 * 2, 0.0f);
+    for (int i = 0; i < 256; ++i) {
+        float s = 0.5f * std::sin(2.0f * 3.14159265f * 800.0f * i / 48000.0f);
+        sc[i * 2 + 0] = s;
+        sc[i * 2 + 1] = s;
+    }
+    vc.setSidechainInput(sc.data());
+
+    std::vector<float> out(256 * 2, 0.0f);
+    MidiBuffer empty;
+    vc.process(out.data(), 256, 2, empty);
+
+    // Output stays silent (no MIDI keys held), but meters track the sidechain!
+    EXPECT_NEAR(rms(out.data(), 256 * 2), 0.0f, 1e-10f);
+    EXPECT_GT(vc.consumeModulatorLevel(), 0.3f);
+
+    float bands[Vocoder::kMaxBands] = {};
+    vc.consumeBandLevels(bands, Vocoder::kMaxBands);
+    float maxBand = 0.0f;
+    for (float b : bands) maxBand = std::max(maxBand, b);
+    EXPECT_GT(maxBand, 0.01f);
+}
+
 // ─── Multisampler Tests ─────────────────────────────────────
 
 static std::vector<float> makeSineSample(int frames, float freq = 440.0f,
