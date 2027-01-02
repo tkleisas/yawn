@@ -1,0 +1,68 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Boom-Bap Dusty 90",
+  "genre": "Lo-Fi",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 8.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 90.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 8,
+    "sliceMode": 1,
+    "originalBPM": 90.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 16000
+      },
+      {
+        "index": 1,
+        "sliceStart": 16000,
+        "sliceEnd": 32000
+      },
+      {
+        "index": 2,
+        "sliceStart": 32000,
+        "sliceEnd": 48000
+      },
+      {
+        "index": 3,
+        "sliceStart": 48000,
+        "sliceEnd": 64000
+      },
+      {
+        "index": 4,
+        "sliceStart": 64000,
+        "sliceEnd": 80000
+      },
+      {
+        "index": 5,
+        "sliceStart": 80000,
+        "sliceEnd": 96000
+      },
+      {
+        "index": 6,
+        "sliceStart": 96000,
+        "sliceEnd": 112000
+      },
+      {
+        "index": 7,
+        "sliceStart": 112000,
+        "sliceEnd": 128000
+      }
+    ]
+  }
+}

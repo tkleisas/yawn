@@ -30,6 +30,10 @@ void DrumRack::init(double sampleRate, int maxBlockSize) {
 void DrumRack::reset() {
     for (auto& p : m_pads) {
         p.playing = false;
+        p.choking = false;
+        p.chokeGain = 1.0f;
+        p.svfLowL = p.svfBandL = 0.0f;
+        p.svfLowR = p.svfBandR = 0.0f;
         p.env.reset();
     }
 }
@@ -47,15 +51,14 @@ void DrumRack::process(float* buffer, int numFrames, int numChannels,
             // the NEXT trigger sees, never this one.
             auto sd = std::atomic_load_explicit(&p.sample, std::memory_order_acquire);
             if (sd && sd->frames > 0) {
-                // Choke group — silence every OTHER pad currently
-                // playing in the same mute group before retriggering
-                // this one. Group 0 means "no choking" so the check
-                // is skipped for unassigned pads (the common case).
+                // Choke group — smoothly fade out every OTHER pad currently
+                // playing in the same mute group (~2.5 ms anti-click ramp).
                 if (p.chokeGroup != 0) {
                     for (int n = 0; n < kNumPads; ++n) {
                         if (n == noteIdx) continue;
-                        if (m_pads[n].chokeGroup == p.chokeGroup)
-                            m_pads[n].playing = false;
+                        if (m_pads[n].chokeGroup == p.chokeGroup && m_pads[n].playing) {
+                            m_pads[n].choking = true;
+                        }
                     }
                 }
                 // Resolve start / end region from normalised knob
@@ -74,7 +77,12 @@ void DrumRack::process(float* buffer, int numFrames, int numChannels,
                 p.endFrameI = eFr;
                 p.playData  = std::move(sd);
                 p.playing   = true;
-                p.velocity  = velocityToGain(msg.velocity);
+                p.choking   = false;
+                p.chokeGain = 1.0f;
+                p.svfLowL = p.svfBandL = 0.0f;
+                p.svfLowR = p.svfBandR = 0.0f;
+                const float rawVel = velocityToGain(msg.velocity);
+                p.velocity  = (1.0f - p.velSens) + p.velSens * rawVel;
                 // Re-arm the per-pad AR envelope. Sustain held at 0
                 // so decay rolls straight to silence — drum-machine
                 // one-shot semantics. setADSR's release time is
@@ -122,25 +130,62 @@ void DrumRack::process(float* buffer, int numFrames, int numChannels,
             float gR = p.volume * p.velocity * std::sin(angle);
 
             const bool forward = (p.playSpeed > 0.0);
+            const float chokeStep = 1.0f / std::max(1.0f, static_cast<float>(0.0025 * m_sampleRate));
+            const bool useFilter = (p.filterType != 0) || (p.filterCutoff < 19900.0f) || (p.filterReso > 0.001f);
+            const float svfF = std::min(2.0f * std::sin(static_cast<float>(M_PI) *
+                std::min(p.filterCutoff, static_cast<float>(m_sampleRate * 0.44)) /
+                static_cast<float>(m_sampleRate)), 1.95f);
+            const float svfQ = std::max(0.05f, 1.0f - p.filterReso * 0.92f);
+
             for (int i = 0; i < numFrames; ++i) {
-                int pos = static_cast<int>(p.playPos);
+                int pos0 = static_cast<int>(std::floor(p.playPos));
                 // Region bounds (direction-aware) + buffer guard.
                 const bool reachedEnd = forward
-                    ? (pos >= p.endFrameI)
-                    : (pos <= p.endFrameI);
-                if (reachedEnd || pos < 0 || pos >= sampleFrames) {
+                    ? (pos0 >= p.endFrameI)
+                    : (pos0 <= p.endFrameI);
+                if (reachedEnd || pos0 < 0 || pos0 >= sampleFrames) {
                     p.playing = false; break;
                 }
                 const float envVal = p.env.process();
                 if (p.env.isIdle()) { p.playing = false; break; }
 
-                float sL = sampleData[pos * sampleChannels];
-                float sR = (sampleChannels > 1)
-                    ? sampleData[pos * sampleChannels + 1] : sL;
+                float cGain = 1.0f;
+                if (p.choking) {
+                    p.chokeGain -= chokeStep;
+                    if (p.chokeGain <= 0.0f) {
+                        p.playing = false;
+                        p.choking = false;
+                        break;
+                    }
+                    cGain = p.chokeGain;
+                }
 
-                m_scratch[i * numChannels + 0] = sL * gL * envVal;
+                // Linear interpolation for clean pitched playback
+                const int pos1 = std::min(pos0 + 1, sampleFrames - 1);
+                const float frac = static_cast<float>(p.playPos - static_cast<double>(pos0));
+                float sL = sampleData[pos0 * sampleChannels] * (1.0f - frac)
+                         + sampleData[pos1 * sampleChannels] * frac;
+                float sR = (sampleChannels > 1)
+                    ? (sampleData[pos0 * sampleChannels + 1] * (1.0f - frac)
+                     + sampleData[pos1 * sampleChannels + 1] * frac)
+                    : sL;
+
+                if (useFilter) {
+                    float highL = sL - p.svfLowL - svfQ * p.svfBandL;
+                    p.svfBandL += svfF * highL;
+                    p.svfLowL  += svfF * p.svfBandL;
+                    float highR = sR - p.svfLowR - svfQ * p.svfBandR;
+                    p.svfBandR += svfF * highR;
+                    p.svfLowR  += svfF * p.svfBandR;
+                    if (p.filterType == 0)      { sL = p.svfLowL;  sR = p.svfLowR;  }
+                    else if (p.filterType == 1) { sL = highL;      sR = highR;      }
+                    else                        { sL = p.svfBandL; sR = p.svfBandR; }
+                }
+
+                const float envGain = envVal * cGain;
+                m_scratch[i * numChannels + 0] = sL * gL * envGain;
                 if (numChannels > 1)
-                    m_scratch[i * numChannels + 1] = sR * gR * envVal;
+                    m_scratch[i * numChannels + 1] = sR * gR * envGain;
 
                 p.playPos += p.playSpeed;
             }
@@ -208,6 +253,8 @@ json DrumRack::saveExtraState(const fs::path& assetDir) const {
         json padJ;
         padJ["note"]        = n;
         padJ["sampleFile"]  = fnameBuf;
+        if (!p.sampleName.empty())
+            padJ["name"]    = p.sampleName;
         padJ["volume"]      = p.volume;
         padJ["pan"]         = p.pan;
         padJ["pitchAdjust"] = p.pitchAdjust;
@@ -219,6 +266,10 @@ json DrumRack::saveExtraState(const fs::path& assetDir) const {
             padJ["decay"]  = p.decayS;
         if (p.startNorm != 0.0f) padJ["start"] = p.startNorm;
         if (p.endNorm   != 1.0f) padJ["end"]   = p.endNorm;
+        if (p.filterCutoff < 19999.0f) padJ["filterCutoff"] = p.filterCutoff;
+        if (p.filterReso   > 0.001f)   padJ["filterReso"]   = p.filterReso;
+        if (p.filterType   != 0)       padJ["filterType"]   = static_cast<int>(p.filterType);
+        if (std::abs(p.velSens - 1.0f) > 1e-4f) padJ["velSens"] = p.velSens;
         // Per-pad fx — only emitted when a chain has been allocated
         // AND has at least one effect. Reuses the same JSON shape
         // the project serialiser uses, so a kit preset's chains
@@ -246,9 +297,15 @@ void DrumRack::loadExtraState(const json& state, const fs::path& assetDir) {
         m_pads[n].chokeGroup  = 0;
         m_pads[n].attackS     = 0.001f;
         m_pads[n].decayS      = 10.0f;
-        m_pads[n].startNorm   = 0.0f;
-        m_pads[n].endNorm     = 1.0f;
-        m_pads[n].playing     = false;
+        m_pads[n].startNorm    = 0.0f;
+        m_pads[n].endNorm      = 1.0f;
+        m_pads[n].filterCutoff = 20000.0f;
+        m_pads[n].filterReso   = 0.0f;
+        m_pads[n].filterType   = 0;
+        m_pads[n].velSens      = 1.0f;
+        m_pads[n].sampleName.clear();
+        m_pads[n].playing      = false;
+        m_pads[n].choking      = false;
         // Drop any chain from a previous kit so we don't end up
         // with reverbs from kit A on pads of kit B. (Retired, not
         // destroyed — the audio thread may be mid-block on it.)
@@ -282,14 +339,19 @@ void DrumRack::loadExtraState(const json& state, const fs::path& assetDir) {
                 il[static_cast<size_t>(f) * nc + ch] = src[f];
         }
         loadPad(note, il.data(), nf, nc);
-        if (padJ.contains("volume"))      setPadVolume(note, padJ["volume"].get<float>());
-        if (padJ.contains("pan"))         setPadPan(note, padJ["pan"].get<float>());
-        if (padJ.contains("pitchAdjust")) setPadPitch(note, padJ["pitchAdjust"].get<float>());
-        if (padJ.contains("chokeGroup"))  setPadChokeGroup(note, padJ["chokeGroup"].get<int>());
-        if (padJ.contains("attack"))      setPadAttack(note, padJ["attack"].get<float>());
-        if (padJ.contains("decay"))       setPadDecay(note, padJ["decay"].get<float>());
-        if (padJ.contains("start"))       setPadStart(note, padJ["start"].get<float>());
-        if (padJ.contains("end"))         setPadEnd(note, padJ["end"].get<float>());
+        if (padJ.contains("name"))         setPadName(note, padJ["name"].get<std::string>());
+        if (padJ.contains("volume"))       setPadVolume(note, padJ["volume"].get<float>());
+        if (padJ.contains("pan"))          setPadPan(note, padJ["pan"].get<float>());
+        if (padJ.contains("pitchAdjust"))  setPadPitch(note, padJ["pitchAdjust"].get<float>());
+        if (padJ.contains("chokeGroup"))   setPadChokeGroup(note, padJ["chokeGroup"].get<int>());
+        if (padJ.contains("attack"))       setPadAttack(note, padJ["attack"].get<float>());
+        if (padJ.contains("decay"))        setPadDecay(note, padJ["decay"].get<float>());
+        if (padJ.contains("start"))        setPadStart(note, padJ["start"].get<float>());
+        if (padJ.contains("end"))          setPadEnd(note, padJ["end"].get<float>());
+        if (padJ.contains("filterCutoff")) setPadFilterCutoff(note, padJ["filterCutoff"].get<float>());
+        if (padJ.contains("filterReso"))   setPadFilterReso(note, padJ["filterReso"].get<float>());
+        if (padJ.contains("filterType"))   setPadFilterType(note, padJ["filterType"].get<int>());
+        if (padJ.contains("velSens"))      setPadVelSens(note, padJ["velSens"].get<float>());
         if (padJ.contains("fx")) {
             auto* chain = padFxChain(note);   // lazy-alloc here
             if (chain)

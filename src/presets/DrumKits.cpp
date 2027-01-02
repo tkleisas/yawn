@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <initializer_list>
 #include <set>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -204,6 +206,44 @@ void seedFactoryRack() {
                  loaded);
 }
 
+// Copy any bundled preset (.json + optional sibling asset directory) from
+// assets/presets/<deviceId>/ into the user's ~/.yawn/presets/<deviceId>/.
+// Idempotent: skips presets that already exist so user edits are preserved.
+int seedBundledPresets(const std::string& deviceId) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path srcDir = fs::path("assets/presets") / deviceId;
+    if (!fs::is_directory(srcDir, ec)) return 0;
+
+    const fs::path dstDir = PresetManager::presetsRootDir() / deviceId;
+    fs::create_directories(dstDir, ec);
+    if (ec) return 0;
+
+    int copied = 0;
+    for (const auto& entry : fs::directory_iterator(srcDir, ec)) {
+        if (!entry.is_regular_file(ec) || entry.path().extension() != ".json")
+            continue;
+        const fs::path dstJson = dstDir / entry.path().filename();
+        if (fs::exists(dstJson, ec)) continue;
+
+        fs::copy_file(entry.path(), dstJson, fs::copy_options::skip_existing, ec);
+        if (ec) continue;
+
+        // Copy matching asset folder (pad WAVs / loop WAV) if present
+        const fs::path srcAssets = srcDir / entry.path().stem();
+        if (fs::is_directory(srcAssets, ec)) {
+            const fs::path dstAssets = dstDir / entry.path().stem();
+            fs::copy(srcAssets, dstAssets,
+                     fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+        }
+        ++copied;
+    }
+    if (copied > 0)
+        LOG_INFO("Preset", "DrumKits: seeded %d bundled '%s' preset%s",
+                 copied, deviceId.c_str(), copied == 1 ? "" : "s");
+    return copied;
+}
+
 } // namespace
 
 int DrumKits::seedFactoryKits() {
@@ -221,6 +261,8 @@ int DrumKits::seedFactoryKits() {
             ++written;
     }
     seedFactoryRack();
+    written += seedBundledPresets("drumrack");
+    written += seedBundledPresets("drumslop");
     return written;
 }
 

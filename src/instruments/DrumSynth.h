@@ -172,6 +172,7 @@ private:
     // machines respond and avoids per-pad voice stealing.
     struct DrumVoice {
         bool   active = false;
+        bool   choking = false;
         // First-sample-since-trigger flag. Replaces the older
         // `ageSamples == 0.0f` exact-float-compare check that lit up
         // the per-sample initialisation branch in render*. The bool

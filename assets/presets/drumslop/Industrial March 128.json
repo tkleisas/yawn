@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Industrial March 128",
+  "genre": "Industrial",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 128.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 128.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 5625
+      },
+      {
+        "index": 1,
+        "sliceStart": 5625,
+        "sliceEnd": 11250
+      },
+      {
+        "index": 2,
+        "sliceStart": 11250,
+        "sliceEnd": 16875
+      },
+      {
+        "index": 3,
+        "sliceStart": 16875,
+        "sliceEnd": 22500
+      },
+      {
+        "index": 4,
+        "sliceStart": 22500,
+        "sliceEnd": 28125
+      },
+      {
+        "index": 5,
+        "sliceStart": 28125,
+        "sliceEnd": 33750
+      },
+      {
+        "index": 6,
+        "sliceStart": 33750,
+        "sliceEnd": 39375
+      },
+      {
+        "index": 7,
+        "sliceStart": 39375,
+        "sliceEnd": 45000
+      },
+      {
+        "index": 8,
+        "sliceStart": 45000,
+        "sliceEnd": 50625
+      },
+      {
+        "index": 9,
+        "sliceStart": 50625,
+        "sliceEnd": 56250
+      },
+      {
+        "index": 10,
+        "sliceStart": 56250,
+        "sliceEnd": 61875
+      },
+      {
+        "index": 11,
+        "sliceStart": 61875,
+        "sliceEnd": 67500
+      },
+      {
+        "index": 12,
+        "sliceStart": 67500,
+        "sliceEnd": 73125
+      },
+      {
+        "index": 13,
+        "sliceStart": 73125,
+        "sliceEnd": 78750
+      },
+      {
+        "index": 14,
+        "sliceStart": 78750,
+        "sliceEnd": 84375
+      },
+      {
+        "index": 15,
+        "sliceStart": 84375,
+        "sliceEnd": 90000
+      }
+    ]
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Thrash Blast 168",
+  "genre": "Metal",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 168.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 0.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 168.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": false,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 4285
+      },
+      {
+        "index": 1,
+        "sliceStart": 4285,
+        "sliceEnd": 8570
+      },
+      {
+        "index": 2,
+        "sliceStart": 8570,
+        "sliceEnd": 12855
+      },
+      {
+        "index": 3,
+        "sliceStart": 12855,
+        "sliceEnd": 17140
+      },
+      {
+        "index": 4,
+        "sliceStart": 17140,
+        "sliceEnd": 21425
+      },
+      {
+        "index": 5,
+        "sliceStart": 21425,
+        "sliceEnd": 25710
+      },
+      {
+        "index": 6,
+        "sliceStart": 25710,
+        "sliceEnd": 29995
+      },
+      {
+        "index": 7,
+        "sliceStart": 29995,
+        "sliceEnd": 34280
+      },
+      {
+        "index": 8,
+        "sliceStart": 34280,
+        "sliceEnd": 38565
+      },
+      {
+        "index": 9,
+        "sliceStart": 38565,
+        "sliceEnd": 42850
+      },
+      {
+        "index": 10,
+        "sliceStart": 42850,
+        "sliceEnd": 47135
+      },
+      {
+        "index": 11,
+        "sliceStart": 47135,
+        "sliceEnd": 51420
+      },
+      {
+        "index": 12,
+        "sliceStart": 51420,
+        "sliceEnd": 55705
+      },
+      {
+        "index": 13,
+        "sliceStart": 55705,
+        "sliceEnd": 59990
+      },
+      {
+        "index": 14,
+        "sliceStart": 59990,
+        "sliceEnd": 64275
+      },
+      {
+        "index": 15,
+        "sliceStart": 64275,
+        "sliceEnd": 68571
+      }
+    ]
+  }
+}

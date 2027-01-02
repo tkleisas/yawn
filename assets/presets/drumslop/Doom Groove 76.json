@@ -1,0 +1,68 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Doom Groove 76",
+  "genre": "Metal",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 8.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 76.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 8,
+    "sliceMode": 1,
+    "originalBPM": 76.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 18947
+      },
+      {
+        "index": 1,
+        "sliceStart": 18947,
+        "sliceEnd": 37894
+      },
+      {
+        "index": 2,
+        "sliceStart": 37894,
+        "sliceEnd": 56841
+      },
+      {
+        "index": 3,
+        "sliceStart": 56841,
+        "sliceEnd": 75788
+      },
+      {
+        "index": 4,
+        "sliceStart": 75788,
+        "sliceEnd": 94735
+      },
+      {
+        "index": 5,
+        "sliceStart": 94735,
+        "sliceEnd": 113682
+      },
+      {
+        "index": 6,
+        "sliceStart": 113682,
+        "sliceEnd": 132629
+      },
+      {
+        "index": 7,
+        "sliceStart": 132629,
+        "sliceEnd": 151579
+      }
+    ]
+  }
+}

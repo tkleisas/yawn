@@ -1,0 +1,158 @@
+{
+  "deviceId": "drumrack",
+  "deviceName": "Drum Rack",
+  "name": "Jazz Brush",
+  "genre": "Jazz",
+  "instrument": "Drums",
+  "params": {
+    "Volume": 0.85,
+    "Pad Volume": 1.0,
+    "Pad Pan": 0.0,
+    "Pad Pitch": 0.0,
+    "Choke": 0.0,
+    "Attack": 0.001,
+    "Decay": 10.0,
+    "Start": 0.0,
+    "End": 1.0,
+    "Cutoff": 20000.0,
+    "Reso": 0.0,
+    "Flt Type": 0.0,
+    "Vel Sens": 1.0
+  },
+  "extraState": {
+    "volume": 0.85,
+    "pads": [
+      {
+        "note": 36,
+        "name": "Jazz Kick",
+        "sampleFile": "pad_036.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 37,
+        "name": "Cross-Stick",
+        "sampleFile": "pad_037.wav",
+        "volume": 1.0,
+        "pan": -0.12,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 38,
+        "name": "Brush Tap",
+        "sampleFile": "pad_038.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 39,
+        "name": "Brush Swish",
+        "sampleFile": "pad_039.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 40,
+        "name": "Jazz Snare",
+        "sampleFile": "pad_040.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 41,
+        "name": "Jazz Floor",
+        "sampleFile": "pad_041.wav",
+        "volume": 1.0,
+        "pan": -0.35,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 42,
+        "name": "Soft CHH",
+        "sampleFile": "pad_042.wav",
+        "volume": 1.0,
+        "pan": 0.26,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 43,
+        "name": "Jazz MidTom",
+        "sampleFile": "pad_043.wav",
+        "volume": 1.0,
+        "pan": -0.1,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 44,
+        "name": "Chick Pedal",
+        "sampleFile": "pad_044.wav",
+        "volume": 1.0,
+        "pan": 0.26,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 45,
+        "name": "Jazz HiTom",
+        "sampleFile": "pad_045.wav",
+        "volume": 1.0,
+        "pan": 0.22,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 46,
+        "name": "Soft OHH",
+        "sampleFile": "pad_046.wav",
+        "volume": 1.0,
+        "pan": 0.26,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 47,
+        "name": "Woodblock",
+        "sampleFile": "pad_047.wav",
+        "volume": 1.0,
+        "pan": -0.25,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 48,
+        "name": "Soft Shaker",
+        "sampleFile": "pad_048.wav",
+        "volume": 1.0,
+        "pan": 0.35,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 49,
+        "name": "Dark Crash",
+        "sampleFile": "pad_049.wav",
+        "volume": 1.0,
+        "pan": -0.32,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 50,
+        "name": "Sizzle Ride",
+        "sampleFile": "pad_050.wav",
+        "volume": 1.0,
+        "pan": 0.36,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 51,
+        "name": "Jazz Ride",
+        "sampleFile": "pad_051.wav",
+        "volume": 1.0,
+        "pan": 0.36,
+        "pitchAdjust": 0.0
+      }
+    ]
+  }
+}

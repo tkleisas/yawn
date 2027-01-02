@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Afro Perc Loop 116",
+  "genre": "Percussion",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 116.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 0.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 116.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": false,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 6206
+      },
+      {
+        "index": 1,
+        "sliceStart": 6206,
+        "sliceEnd": 12412
+      },
+      {
+        "index": 2,
+        "sliceStart": 12412,
+        "sliceEnd": 18618
+      },
+      {
+        "index": 3,
+        "sliceStart": 18618,
+        "sliceEnd": 24824
+      },
+      {
+        "index": 4,
+        "sliceStart": 24824,
+        "sliceEnd": 31030
+      },
+      {
+        "index": 5,
+        "sliceStart": 31030,
+        "sliceEnd": 37236
+      },
+      {
+        "index": 6,
+        "sliceStart": 37236,
+        "sliceEnd": 43442
+      },
+      {
+        "index": 7,
+        "sliceStart": 43442,
+        "sliceEnd": 49648
+      },
+      {
+        "index": 8,
+        "sliceStart": 49648,
+        "sliceEnd": 55854
+      },
+      {
+        "index": 9,
+        "sliceStart": 55854,
+        "sliceEnd": 62060
+      },
+      {
+        "index": 10,
+        "sliceStart": 62060,
+        "sliceEnd": 68266
+      },
+      {
+        "index": 11,
+        "sliceStart": 68266,
+        "sliceEnd": 74472
+      },
+      {
+        "index": 12,
+        "sliceStart": 74472,
+        "sliceEnd": 80678
+      },
+      {
+        "index": 13,
+        "sliceStart": 80678,
+        "sliceEnd": 86884
+      },
+      {
+        "index": 14,
+        "sliceStart": 86884,
+        "sliceEnd": 93090
+      },
+      {
+        "index": 15,
+        "sliceStart": 93090,
+        "sliceEnd": 99310
+      }
+    ]
+  }
+}

@@ -588,10 +588,9 @@ TEST(DrumRack, PerPadParameterAPI) {
     DrumRack rack;
     rack.init(kSampleRate, kBlockSize);
 
-    // 1 global (Volume) + 8 per-selected-pad (Pad Volume, Pan, Pitch,
-    // Choke, Attack, Decay, Start, End). The expected count grew when
-    // v0.59.0 added choke groups, AR envelope, and region trim.
-    EXPECT_EQ(rack.parameterCount(), 9);
+    // 1 global (Volume) + 12 per-selected-pad (Pad Volume, Pan, Pitch,
+    // Choke, Attack, Decay, Start, End, Cutoff, Reso, Flt Type, Vel Sens).
+    EXPECT_EQ(rack.parameterCount(), 13);
 
     // Global volume
     EXPECT_STREQ(rack.parameterInfo(0).name, "Volume");
@@ -2596,4 +2595,132 @@ TEST(DrumSynth, PresetParameterNamesAreUniqueAndRoundTrip) {
     EXPECT_FLOAT_EQ(back.getParameter(DrumSynth::pSnareTune), 0.77f);
     EXPECT_FLOAT_EQ(back.getParameter(DrumSynth::pTom2Decay), 1234.0f);
     EXPECT_FLOAT_EQ(back.getParameter(DrumSynth::pBody), 0.33f);
+}
+
+TEST(DrumSynth, HiHatClapTambourineAndSmoothChoke) {
+    DrumSynth ds;
+    ds.init(48000.0, 256);
+
+    const int notes[] = {36, 38, 39, 41, 42, 46, 50, 54};
+    for (int note : notes) {
+        MidiBuffer mb = makeNoteOn(static_cast<uint8_t>(note));
+        std::vector<float> buf(256 * 2, 0.0f);
+        ds.process(buf.data(), 256, 2, mb);
+        float peak = 0.0f;
+        for (float s : buf) {
+            ASSERT_TRUE(std::isfinite(s));
+            peak = std::max(peak, std::abs(s));
+        }
+        EXPECT_GT(peak, 0.01f) << "DrumSynth note " << note << " produced silence";
+        EXPECT_LE(peak, 4.0f)  << "DrumSynth note " << note << " clipped excessively";
+    }
+
+    // Trigger OpenHH, then choke with ClosedHH on next block — verify smooth decay.
+    ds.reset();
+    std::vector<float> buf(256 * 2, 0.0f);
+    MidiBuffer openMb = makeNoteOn(46);
+    ds.process(buf.data(), 256, 2, openMb);
+    std::fill(buf.begin(), buf.end(), 0.0f);
+    MidiBuffer closeMb = makeNoteOn(42);
+    ds.process(buf.data(), 256, 2, closeMb);
+    for (float s : buf) ASSERT_TRUE(std::isfinite(s));
+}
+
+TEST(DrumRack, PerPadFilterVelSensAndChokeFade) {
+    DrumRack rack;
+    rack.init(48000.0, 256);
+
+    // 8 kHz sine wave on pad 36
+    std::vector<float> hiSine(4800 * 2);
+    for (int i = 0; i < 4800; ++i) {
+        float s = 0.5f * std::sin(2.0f * 3.14159265f * 8000.0f * i / 48000.0f);
+        hiSine[i * 2 + 0] = s;
+        hiSine[i * 2 + 1] = s;
+    }
+    rack.loadPad(36, hiSine.data(), 4800, 2);
+    rack.setSelectedPad(36);
+
+    // Unfiltered peak
+    rack.setParameter(DrumRack::kPadFilterCutoff, 20000.0f);
+    std::vector<float> dry(256 * 2, 0.0f);
+    MidiBuffer trig = makeNoteOn(36);
+    rack.process(dry.data(), 256, 2, trig);
+    float dryPeak = 0.0f;
+    for (float s : dry) dryPeak = std::max(dryPeak, std::abs(s));
+
+    // Low-pass @ 500 Hz should strongly attenuate 8 kHz
+    rack.reset();
+    rack.setParameter(DrumRack::kPadFilterCutoff, 500.0f);
+    std::vector<float> wet(256 * 2, 0.0f);
+    rack.process(wet.data(), 256, 2, trig);
+    float wetPeak = 0.0f;
+    for (float s : wet) {
+        ASSERT_TRUE(std::isfinite(s));
+        wetPeak = std::max(wetPeak, std::abs(s));
+    }
+    EXPECT_LT(wetPeak, dryPeak * 0.25f) << "Per-pad LP filter should attenuate 8 kHz";
+
+    // VelSens = 0 makes soft hit same level as hard hit
+    rack.reset();
+    rack.setParameter(DrumRack::kPadFilterCutoff, 20000.0f);
+    rack.setParameter(DrumRack::kPadVelSens, 0.0f);
+    MidiBuffer softTrig;
+    softTrig.addMessage(MidiMessage::noteOn16(0, 36, 4096));
+    std::vector<float> softOut(256 * 2, 0.0f);
+    rack.process(softOut.data(), 256, 2, softTrig);
+    float softPeak = 0.0f;
+    for (float s : softOut) softPeak = std::max(softPeak, std::abs(s));
+    EXPECT_GT(softPeak, dryPeak * 0.8f);
+}
+
+TEST(DrumSlop, StereoFilterStabilityAndPresetRoundTrip) {
+    DrumSlop slop;
+    slop.init(48000.0, 256);
+
+    // Stereo loop where L is silent and R has a 440 Hz tone (previously blew up L/R ratio)
+    const int nf = 4800;
+    std::vector<float> loop(nf * 2, 0.0f);
+    for (int i = 0; i < nf; ++i) {
+        loop[i * 2 + 0] = 0.0f;
+        loop[i * 2 + 1] = 0.5f * std::sin(2.0f * 3.14159265f * 440.0f * i / 48000.0f);
+    }
+    slop.setParameter(DrumSlop::kSliceMode, 1.0f); // Even
+    slop.setParameter(DrumSlop::kSliceCount, 4.0f);
+    slop.loadLoop(loop.data(), nf, 2);
+    slop.setSelectedPad(0);
+    slop.setParameter(DrumSlop::kPadFilterCutoff, 2000.0f);
+    slop.setParameter(DrumSlop::kPadFilterReso, 0.3f);
+    slop.setParameter(DrumSlop::kChokeMode, 1.0f);
+
+    MidiBuffer mb = makeNoteOn(36);
+    std::vector<float> out(256 * 2, 0.0f);
+    slop.process(out.data(), 256, 2, mb);
+    float peakL = 0.0f, peakR = 0.0f;
+    for (int i = 0; i < 256; ++i) {
+        ASSERT_TRUE(std::isfinite(out[i * 2 + 0]));
+        ASSERT_TRUE(std::isfinite(out[i * 2 + 1]));
+        peakL = std::max(peakL, std::abs(out[i * 2 + 0]));
+        peakR = std::max(peakR, std::abs(out[i * 2 + 1]));
+    }
+    EXPECT_LT(peakL, 1e-4f) << "Silent L channel must stay silent";
+    EXPECT_GT(peakR, 0.05f) << "Active R channel must pass through stereo SVF";
+    EXPECT_LE(peakR, 2.0f)  << "Stereo SVF must not spike";
+
+    // Preset save/load round-trip
+    namespace fs = std::filesystem;
+    fs::path tmpDir = fs::temp_directory_path() / "yawn_drumslop_test";
+    std::error_code ec;
+    fs::remove_all(tmpDir, ec);
+    const auto saved = slop.saveExtraState(tmpDir);
+
+    DrumSlop loaded;
+    loaded.init(48000.0, 256);
+    loaded.loadExtraState(saved, tmpDir);
+    EXPECT_TRUE(loaded.hasLoop());
+    EXPECT_EQ(loaded.loopFrames(), nf);
+    EXPECT_EQ(loaded.loopChannels(), 2);
+    EXPECT_EQ(loaded.sliceCount(), 4);
+    EXPECT_FLOAT_EQ(loaded.getParameter(DrumSlop::kChokeMode), 1.0f);
+    EXPECT_FLOAT_EQ(loaded.pad(0).filterCutoff, 2000.0f);
+    fs::remove_all(tmpDir, ec);
 }

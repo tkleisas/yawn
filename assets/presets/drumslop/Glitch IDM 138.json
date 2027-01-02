@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Glitch IDM 138",
+  "genre": "Experimental",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 138.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 138.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 5217
+      },
+      {
+        "index": 1,
+        "sliceStart": 5217,
+        "sliceEnd": 10434
+      },
+      {
+        "index": 2,
+        "sliceStart": 10434,
+        "sliceEnd": 15651
+      },
+      {
+        "index": 3,
+        "sliceStart": 15651,
+        "sliceEnd": 20868
+      },
+      {
+        "index": 4,
+        "sliceStart": 20868,
+        "sliceEnd": 26085
+      },
+      {
+        "index": 5,
+        "sliceStart": 26085,
+        "sliceEnd": 31302
+      },
+      {
+        "index": 6,
+        "sliceStart": 31302,
+        "sliceEnd": 36519
+      },
+      {
+        "index": 7,
+        "sliceStart": 36519,
+        "sliceEnd": 41736
+      },
+      {
+        "index": 8,
+        "sliceStart": 41736,
+        "sliceEnd": 46953
+      },
+      {
+        "index": 9,
+        "sliceStart": 46953,
+        "sliceEnd": 52170
+      },
+      {
+        "index": 10,
+        "sliceStart": 52170,
+        "sliceEnd": 57387
+      },
+      {
+        "index": 11,
+        "sliceStart": 57387,
+        "sliceEnd": 62604
+      },
+      {
+        "index": 12,
+        "sliceStart": 62604,
+        "sliceEnd": 67821
+      },
+      {
+        "index": 13,
+        "sliceStart": 67821,
+        "sliceEnd": 73038
+      },
+      {
+        "index": 14,
+        "sliceStart": 73038,
+        "sliceEnd": 78255
+      },
+      {
+        "index": 15,
+        "sliceStart": 78255,
+        "sliceEnd": 83478
+      }
+    ]
+  }
+}

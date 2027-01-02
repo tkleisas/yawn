@@ -1,0 +1,158 @@
+{
+  "deviceId": "drumrack",
+  "deviceName": "Drum Rack",
+  "name": "Thrash Metal Live",
+  "genre": "Metal",
+  "instrument": "Drums",
+  "params": {
+    "Volume": 0.85,
+    "Pad Volume": 1.0,
+    "Pad Pan": 0.0,
+    "Pad Pitch": 0.0,
+    "Choke": 0.0,
+    "Attack": 0.001,
+    "Decay": 10.0,
+    "Start": 0.0,
+    "End": 1.0,
+    "Cutoff": 20000.0,
+    "Reso": 0.0,
+    "Flt Type": 0.0,
+    "Vel Sens": 1.0
+  },
+  "extraState": {
+    "volume": 0.85,
+    "pads": [
+      {
+        "note": 36,
+        "name": "Thrash Kick L",
+        "sampleFile": "pad_036.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 37,
+        "name": "Brass Rimshot",
+        "sampleFile": "pad_037.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 38,
+        "name": "Thrash Snare",
+        "sampleFile": "pad_038.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 39,
+        "name": "Blast Snare",
+        "sampleFile": "pad_039.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 40,
+        "name": "Thrash Kick R",
+        "sampleFile": "pad_040.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 41,
+        "name": "Floor Tom 2",
+        "sampleFile": "pad_041.wav",
+        "volume": 1.0,
+        "pan": -0.45,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 42,
+        "name": "Metal CHH",
+        "sampleFile": "pad_042.wav",
+        "volume": 1.0,
+        "pan": 0.28,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 43,
+        "name": "Floor Tom 1",
+        "sampleFile": "pad_043.wav",
+        "volume": 1.0,
+        "pan": -0.28,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 44,
+        "name": "Stack Cymbal",
+        "sampleFile": "pad_044.wav",
+        "volume": 1.0,
+        "pan": 0.32,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 45,
+        "name": "Rack Tom 2",
+        "sampleFile": "pad_045.wav",
+        "volume": 1.0,
+        "pan": 0.08,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 46,
+        "name": "Metal OHH",
+        "sampleFile": "pad_046.wav",
+        "volume": 1.0,
+        "pan": 0.28,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 47,
+        "name": "Rack Tom 1",
+        "sampleFile": "pad_047.wav",
+        "volume": 1.0,
+        "pan": 0.32,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 48,
+        "name": "Trash China",
+        "sampleFile": "pad_048.wav",
+        "volume": 1.0,
+        "pan": 0.42,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 49,
+        "name": "Crash L",
+        "sampleFile": "pad_049.wav",
+        "volume": 1.0,
+        "pan": -0.4,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 50,
+        "name": "Crash R",
+        "sampleFile": "pad_050.wav",
+        "volume": 1.0,
+        "pan": 0.4,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 51,
+        "name": "Ping Bell",
+        "sampleFile": "pad_051.wav",
+        "volume": 1.0,
+        "pan": 0.36,
+        "pitchAdjust": 0.0
+      }
+    ]
+  }
+}

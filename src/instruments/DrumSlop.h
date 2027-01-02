@@ -2,11 +2,14 @@
 
 #include "instruments/Instrument.h"
 #include "instruments/Envelope.h"
+#include "instruments/SampleData.h"
 #include "audio/TransientDetector.h"
 #include "audio/AudioBuffer.h"
 #include "effects/EffectChain.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #ifndef M_PI
@@ -25,7 +28,7 @@ public:
 
     enum Params {
         kSliceCount = 0, kSliceMode, kOriginalBPM,
-        kBaseNote, kSwing, kVolume,
+        kBaseNote, kSwing, kVolume, kChokeMode,
         kNumGlobalParams,
         kPadVolume = kNumGlobalParams, kPadPan, kPadPitch, kPadReverse,
         kPadFilterCutoff, kPadFilterReso,
@@ -49,12 +52,16 @@ public:
         float sustain = 1.0f;
         float release = 0.05f;
         bool   playing   = false;
+        bool   choking   = false;
+        float  chokeGain = 1.0f;
         double playPos   = 0.0;
         double playSpeed = 1.0;
         float  velocity  = 1.0f;
         Envelope env;
-        float filterLow  = 0.0f;
-        float filterBand = 0.0f;
+        float filterLowL  = 0.0f;
+        float filterBandL = 0.0f;
+        float filterLowR  = 0.0f;
+        float filterBandR = 0.0f;
         effects::EffectChain effects;
     };
 
@@ -68,7 +75,8 @@ public:
 
     int  parameterCount() const override { return kNumParams; }
     const InstrumentParameterInfo& parameterInfo(int index) const override {
-        static constexpr const char* kSliceModeLabels[] = {"Equal", "Transient", "Beat"};
+        static constexpr const char* kSliceModeLabels[] = {"Transient", "Equal", "Manual"};
+        static constexpr const char* kChokeLabels[]     = {"Poly", "Choke"};
         static const InstrumentParameterInfo p[kNumParams] = {
             {"Slice Count", 2,  16, 8,       "",    false, false, WidgetHint::StepSelector},
             {"Slice Mode",  0,   2, 0,       "",    false, false, WidgetHint::StepSelector, kSliceModeLabels, 3},
@@ -76,6 +84,7 @@ public:
             {"Base Note",   0, 112, 36,      "",    false, false, WidgetHint::StepSelector},
             {"Swing",       0,   1, 0,       "",    false, false},
             {"Volume",      0,   1, 0.8f,    "",    false, false, WidgetHint::DentedKnob},
+            {"Choke Mode",  0,   1, 0,       "",    true,  false, WidgetHint::StepSelector, kChokeLabels, 2},
             {"Pad Vol",     0,     2,     1.0f,     "x",  false, true, WidgetHint::DentedKnob},
             {"Pad Pan",    -1,     1,     0.0f,     "%",  false, true, WidgetHint::DentedKnob},
             {"Pad Pitch", -24,    24,     0.0f,     "st", false, true, WidgetHint::DentedKnob},
@@ -98,6 +107,7 @@ public:
             case kBaseNote:    return (float)m_baseNote;
             case kSwing:       return m_swing;
             case kVolume:      return m_volume;
+            case kChokeMode:   return m_chokeAll ? 1.0f : 0.0f;
             case kPadVolume:       return m_pads[m_selectedPad].volume;
             case kPadPan:          return m_pads[m_selectedPad].pan;
             case kPadPitch:        return m_pads[m_selectedPad].pitch;
@@ -116,16 +126,17 @@ public:
         switch (index) {
             case kSliceCount:
                 m_sliceCount = std::clamp((int)value, 2, 16);
-                if (m_loopFrames > 0) sliceLoop();
+                if (loopFrames() > 0 && m_sliceMode != Manual) sliceLoop();
                 break;
             case kSliceMode:
                 m_sliceMode = (SliceMode)std::clamp((int)value, 0, 2);
-                if (m_loopFrames > 0) sliceLoop();
+                if (loopFrames() > 0 && m_sliceMode != Manual) sliceLoop();
                 break;
             case kOriginalBPM: m_originalBPM = std::clamp(value, 30.0f, 300.0f); break;
             case kBaseNote:    m_baseNote = std::clamp((int)value, 0, 112); break;
             case kSwing:       m_swing = std::clamp(value, 0.0f, 1.0f); break;
             case kVolume:      m_volume = std::clamp(value, 0.0f, 1.0f); break;
+            case kChokeMode:   m_chokeAll = (value > 0.5f); break;
             case kPadVolume:       setPadVolume(m_selectedPad, value); break;
             case kPadPan:          setPadPan(m_selectedPad, value); break;
             case kPadPitch:        setPadPitch(m_selectedPad, value); break;
@@ -160,14 +171,19 @@ public:
 
     void loadLoop(const float* data, int numFrames, int numChannels);
     void clearLoop();
-    bool hasLoop() const { return m_loopFrames > 0; }
-    const float* loopData()     const { return m_loopData.data(); }
-    int          loopFrames()   const { return m_loopFrames; }
-    int          loopChannels() const { return m_loopChannels; }
+    bool hasLoop() const { return m_loop && m_loop->frames > 0; }
+    const float* loopData()     const { return (m_loop && m_loop->frames > 0) ? m_loop->samples.data() : nullptr; }
+    int          loopFrames()   const { return m_loop ? m_loop->frames : 0; }
+    int          loopChannels() const { return m_loop ? m_loop->channels : 1; }
     int sliceCount() const { return m_sliceCount; }
     int64_t sliceBoundary(int idx) const;
     void sliceLoop();
     void setSliceBoundary(int sliceIdx, int64_t frame);
+
+    nlohmann::json saveExtraState(
+            const std::filesystem::path& assetDir) const override;
+    void loadExtraState(const nlohmann::json& state,
+                        const std::filesystem::path& assetDir) override;
 
 private:
     void triggerPad(int idx, uint16_t vel16);
@@ -178,15 +194,16 @@ private:
 
     Pad m_pads[kNumPads];
     int m_selectedPad = 0;
-    std::vector<float> m_loopData;
-    int m_loopFrames   = 0;
-    int m_loopChannels = 1;
+    // RT-safe loop buffer swapped atomically by loadLoop/clearLoop and
+    // pinned per-block in process() via atomic_load_explicit.
+    std::shared_ptr<const SampleData> m_loop;
     int       m_sliceCount  = 8;
     SliceMode m_sliceMode   = Auto;
     float     m_originalBPM = 120.0f;
     int       m_baseNote    = 36;
     float     m_swing       = 0.0f;
     float     m_volume      = 0.8f;
+    bool      m_chokeAll    = false;
     std::vector<float> m_padBuffer;
 };
 

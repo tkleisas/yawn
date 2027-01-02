@@ -70,6 +70,19 @@ public:
         float    startNorm = 0.0f;
         float    endNorm   = 1.0f;
 
+        // Per-pad resonant stereo SVF (LP=0, HP=1, BP=2). Default
+        // LP @ 20 kHz / reso 0 is bypassed for zero CPU overhead.
+        float    filterCutoff = 20000.0f;
+        float    filterReso   = 0.0f;
+        uint8_t  filterType   = 0;      // 0=LP, 1=HP, 2=BP
+        float    velSens      = 1.0f;   // 0=fixed velocity, 1=full dynamics
+        float    svfLowL = 0.0f, svfBandL = 0.0f;
+        float    svfLowR = 0.0f, svfBandR = 0.0f;
+
+        // Anti-click choke fade state
+        bool     choking   = false;
+        float    chokeGain = 1.0f;
+
         // Per-pad audio effect chain. Lazy-allocated — nullptr
         // until the user adds the first effect to this pad, so
         // unused pads cost zero memory + zero CPU. When present,
@@ -156,6 +169,14 @@ public:
     void setPadEnd(int note, float n)        { if (note >= 0 && note < kNumPads) m_pads[note].endNorm   = std::clamp(n, 0.0f, 1.0f); }
     float padStart(int note) const           { return (note >= 0 && note < kNumPads) ? m_pads[note].startNorm : 0.0f; }
     float padEnd(int note) const             { return (note >= 0 && note < kNumPads) ? m_pads[note].endNorm   : 1.0f; }
+    void setPadFilterCutoff(int note, float hz) { if (note >= 0 && note < kNumPads) m_pads[note].filterCutoff = std::clamp(hz, 20.0f, 20000.0f); }
+    void setPadFilterReso(int note, float r)    { if (note >= 0 && note < kNumPads) m_pads[note].filterReso   = std::clamp(r, 0.0f, 1.0f); }
+    void setPadFilterType(int note, int t)      { if (note >= 0 && note < kNumPads) m_pads[note].filterType   = static_cast<uint8_t>(std::clamp(t, 0, 2)); }
+    void setPadVelSens(int note, float s)       { if (note >= 0 && note < kNumPads) m_pads[note].velSens      = std::clamp(s, 0.0f, 1.0f); }
+    float padFilterCutoff(int note) const       { return (note >= 0 && note < kNumPads) ? m_pads[note].filterCutoff : 20000.0f; }
+    float padFilterReso(int note) const         { return (note >= 0 && note < kNumPads) ? m_pads[note].filterReso   : 0.0f; }
+    int   padFilterType(int note) const         { return (note >= 0 && note < kNumPads) ? m_pads[note].filterType   : 0; }
+    float padVelSens(int note) const            { return (note >= 0 && note < kNumPads) ? m_pads[note].velSens      : 1.0f; }
 
     // Per-pad effect chain access. Lazy-allocates on first call so
     // the user can directly start adding effects to the returned
@@ -230,21 +251,26 @@ public:
     const char* id()   const override { return "drumrack"; }
 
     // Parameter indices
-    static constexpr int kVolume     = 0;
-    static constexpr int kPadVolume  = 1;
-    static constexpr int kPadPan     = 2;
-    static constexpr int kPadPitch   = 3;
-    static constexpr int kPadChoke   = 4;
-    static constexpr int kPadAttack  = 5;
-    static constexpr int kPadDecay   = 6;
-    static constexpr int kPadStart   = 7;
-    static constexpr int kPadEnd     = 8;
-    static constexpr int kParamCount = 9;
+    static constexpr int kVolume          = 0;
+    static constexpr int kPadVolume       = 1;
+    static constexpr int kPadPan          = 2;
+    static constexpr int kPadPitch        = 3;
+    static constexpr int kPadChoke        = 4;
+    static constexpr int kPadAttack       = 5;
+    static constexpr int kPadDecay        = 6;
+    static constexpr int kPadStart        = 7;
+    static constexpr int kPadEnd          = 8;
+    static constexpr int kPadFilterCutoff = 9;
+    static constexpr int kPadFilterReso   = 10;
+    static constexpr int kPadFilterType   = 11;
+    static constexpr int kPadVelSens      = 12;
+    static constexpr int kParamCount      = 13;
 
     int parameterCount() const override { return kParamCount; }
 
     const InstrumentParameterInfo& parameterInfo(int idx) const override {
         static constexpr const char* kChokeLabels[] = {"None", "1", "2", "3", "4"};
+        static constexpr const char* kFilterLabels[] = {"LP", "HP", "BP"};
         static const InstrumentParameterInfo infos[] = {
             {"Volume",     0,   1,   0.8f, "",   false, false, WidgetHint::DentedKnob},
             {"Pad Volume", 0,   2,   1.0f, "",   false, false, WidgetHint::DentedKnob},
@@ -256,38 +282,53 @@ public:
             {"Decay",      0.001f, 10.0f, 10.0f,  "s", false, false, WidgetHint::Knob},
             {"Start",      0,   1,   0.0f, "",   false, false, WidgetHint::DentedKnob},
             {"End",        0,   1,   1.0f, "",   false, false, WidgetHint::DentedKnob},
+            {"Cutoff",     20,  20000, 20000.0f, "Hz", false, false, WidgetHint::Knob},
+            {"Reso",       0,   1,   0.0f, "",   false, false, WidgetHint::Knob},
+            {"Flt Type",   0,   2,   0.0f, "",   false, false,
+                WidgetHint::StepSelector, kFilterLabels, 3},
+            {"Vel Sens",   0,   1,   1.0f, "",   false, false, WidgetHint::DentedKnob},
         };
         return infos[std::clamp(idx, 0, kParamCount - 1)];
     }
 
     float getParameter(int idx) const override {
         switch (idx) {
-        case kVolume:    return m_volume;
-        case kPadVolume: return m_pads[m_selectedPad].volume;
-        case kPadPan:    return m_pads[m_selectedPad].pan;
-        case kPadPitch:  return m_pads[m_selectedPad].pitchAdjust;
-        case kPadChoke:  return static_cast<float>(m_pads[m_selectedPad].chokeGroup);
-        case kPadAttack: return m_pads[m_selectedPad].attackS;
-        case kPadDecay:  return m_pads[m_selectedPad].decayS;
-        case kPadStart:  return m_pads[m_selectedPad].startNorm;
-        case kPadEnd:    return m_pads[m_selectedPad].endNorm;
-        default:         return 0.0f;
+        case kVolume:          return m_volume;
+        case kPadVolume:       return m_pads[m_selectedPad].volume;
+        case kPadPan:          return m_pads[m_selectedPad].pan;
+        case kPadPitch:        return m_pads[m_selectedPad].pitchAdjust;
+        case kPadChoke:        return static_cast<float>(m_pads[m_selectedPad].chokeGroup);
+        case kPadAttack:       return m_pads[m_selectedPad].attackS;
+        case kPadDecay:        return m_pads[m_selectedPad].decayS;
+        case kPadStart:        return m_pads[m_selectedPad].startNorm;
+        case kPadEnd:          return m_pads[m_selectedPad].endNorm;
+        case kPadFilterCutoff: return m_pads[m_selectedPad].filterCutoff;
+        case kPadFilterReso:   return m_pads[m_selectedPad].filterReso;
+        case kPadFilterType:   return static_cast<float>(m_pads[m_selectedPad].filterType);
+        case kPadVelSens:      return m_pads[m_selectedPad].velSens;
+        default:               return 0.0f;
         }
     }
 
     void setParameter(int idx, float v) override {
         switch (idx) {
-        case kVolume:    m_volume = std::clamp(v, 0.0f, 1.0f); break;
-        case kPadVolume: m_pads[m_selectedPad].volume = std::clamp(v, 0.0f, 2.0f); break;
-        case kPadPan:    m_pads[m_selectedPad].pan = std::clamp(v, -1.0f, 1.0f); break;
-        case kPadPitch:  m_pads[m_selectedPad].pitchAdjust = std::clamp(v, -24.0f, 24.0f); break;
-        case kPadChoke:  m_pads[m_selectedPad].chokeGroup =
-                            static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 4));
-                         break;
-        case kPadAttack: m_pads[m_selectedPad].attackS = std::clamp(v, 0.001f, 2.0f); break;
-        case kPadDecay:  m_pads[m_selectedPad].decayS  = std::clamp(v, 0.001f, 10.0f); break;
-        case kPadStart:  m_pads[m_selectedPad].startNorm = std::clamp(v, 0.0f, 1.0f); break;
-        case kPadEnd:    m_pads[m_selectedPad].endNorm   = std::clamp(v, 0.0f, 1.0f); break;
+        case kVolume:          m_volume = std::clamp(v, 0.0f, 1.0f); break;
+        case kPadVolume:       m_pads[m_selectedPad].volume = std::clamp(v, 0.0f, 2.0f); break;
+        case kPadPan:          m_pads[m_selectedPad].pan = std::clamp(v, -1.0f, 1.0f); break;
+        case kPadPitch:        m_pads[m_selectedPad].pitchAdjust = std::clamp(v, -24.0f, 24.0f); break;
+        case kPadChoke:        m_pads[m_selectedPad].chokeGroup =
+                                  static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 4));
+                               break;
+        case kPadAttack:       m_pads[m_selectedPad].attackS = std::clamp(v, 0.001f, 2.0f); break;
+        case kPadDecay:        m_pads[m_selectedPad].decayS  = std::clamp(v, 0.001f, 10.0f); break;
+        case kPadStart:        m_pads[m_selectedPad].startNorm = std::clamp(v, 0.0f, 1.0f); break;
+        case kPadEnd:          m_pads[m_selectedPad].endNorm   = std::clamp(v, 0.0f, 1.0f); break;
+        case kPadFilterCutoff: m_pads[m_selectedPad].filterCutoff = std::clamp(v, 20.0f, 20000.0f); break;
+        case kPadFilterReso:   m_pads[m_selectedPad].filterReso   = std::clamp(v, 0.0f, 1.0f); break;
+        case kPadFilterType:   m_pads[m_selectedPad].filterType   =
+                                  static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 2));
+                               break;
+        case kPadVelSens:      m_pads[m_selectedPad].velSens = std::clamp(v, 0.0f, 1.0f); break;
         }
     }
 

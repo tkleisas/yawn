@@ -24,12 +24,12 @@ static constexpr float kDrumPan[8] = {
     +0.45f, // Tambourine
 };
 
-// Hi-hat metallic frequencies (TR-808-ish ratios). Multiplied by
-// the per-voice tune ratio so the Tune knob shifts the whole
-// metallic spectrum coherently rather than detuning individual
-// partials. Scaled inside renderHiHat to per-drum tune range.
+// Classic TR-808 6-oscillator metallic hi-hat ratios (base ≈ 205 Hz →
+// 205, 304, 369, 522, 540, 800 Hz). Summed squares produce a dense
+// inharmonic cluster whose upper harmonics are carved out by a 2-pole
+// high-pass biquad in renderHiHat().
 static constexpr float kHiHatRatios[6] = {
-    1.0f, 1.342f, 1.658f, 1.974f, 2.456f, 2.835f
+    1.0f, 1.483f, 1.800f, 2.546f, 2.634f, 3.902f
 };
 
 // Tambourine "jingle" frequencies — pairs of high tuned partials
@@ -87,6 +87,7 @@ void DrumSynth::noteOn(int slot, float velocity) {
     if (slot < 0 || slot >= kNumDrums) return;
     auto& v = m_voices[slot];
     v.active = true;
+    v.choking = false;
     v.justTriggered = true;
     v.velocity = std::clamp(velocity, 0.0f, 1.0f);
     v.ampLevel = 0.0f;
@@ -107,7 +108,10 @@ void DrumSynth::noteOn(int slot, float velocity) {
     // so we don't bother. Other choke groups are uncommon enough to
     // skip — kits with multiple cymbals can wire it through MIDI
     // effects.
-    if (slot == ClosedHH) m_voices[OpenHH].active = false;
+    // Auto-choke: triggering ClosedHH smoothly chokes OpenHH over ~2.5 ms
+    // (avoids the 1-sample click of hard-cutting active=false).
+    if (slot == ClosedHH && m_voices[OpenHH].active)
+        m_voices[OpenHH].choking = true;
 }
 
 void DrumSynth::noteOff(int /*slot*/) {
@@ -149,6 +153,7 @@ void DrumSynth::renderKick(DrumVoice& v, float* outL, float* outR, int n) {
     // amp decay so even very long kicks have a tight pitch attack.
     const float pitchTau = std::max(0.001f, 0.030f * sr);
     const float pitchCoef = std::exp(-1.0f / pitchTau);
+    const float clickCoef = std::exp(-1.0f / std::max(1.0f, 0.005f * sr));
 
     const float pL = panL(kDrumPan[Kick]);
     const float pR = panR(kDrumPan[Kick]);
@@ -173,7 +178,7 @@ void DrumSynth::renderKick(DrumVoice& v, float* outL, float* outR, int n) {
             v.justTriggered = false;
         } else {
             v.phases[0] *= pitchCoef;
-            v.phases[1] *= 0.996f; // tighter beater click (~5 ms)
+            v.phases[1] *= clickCoef; // SR-invariant ~5 ms beater click
         }
         const float pitchMul = 1.0f + 2.0f * static_cast<float>(v.phases[0]);
         const double freq = baseHz * pitchMul;
@@ -230,6 +235,8 @@ void DrumSynth::renderSnare(DrumVoice& v, float* outL, float* outR, int n) {
 
     const float pL = panL(kDrumPan[Snare]);
     const float pR = panR(kDrumPan[Snare]);
+    const float bodyPitchCoef = std::exp(-1.0f / std::max(1.0f, 0.015f * sr));
+    const float clickCoef     = std::exp(-1.0f / std::max(1.0f, 0.002f * sr));
 
     for (int i = 0; i < n; ++i) {
         if (v.stage == 0) {
@@ -239,15 +246,15 @@ void DrumSynth::renderSnare(DrumVoice& v, float* outL, float* outR, int n) {
             v.ampLevel *= decCoef;
             if (v.ampLevel < 0.0001f) { v.active = false; return; }
         }
-        // Body: triangle at baseHz with fast pitch decay (~25 ms)
+        // Body: triangle at baseHz with fast pitch decay (~15 ms)
         if (v.justTriggered) {
             v.phases[0] = 1.0f;   // body pitch drop
             v.phases[1] = 0.0;    // sub oscillator phase
             v.phases[2] = 1.0f;   // transient click
             v.justTriggered = false;
         } else {
-            v.phases[0] *= 0.9984f;
-            v.phases[2] *= 0.988f;
+            v.phases[0] *= bodyPitchCoef;
+            v.phases[2] *= clickCoef;
         }
         const double freq = baseHz * (1.0f + static_cast<float>(v.phases[0]) * 0.5f);
         v.phase0 += freq / m_sampleRate;
@@ -308,6 +315,17 @@ void DrumSynth::renderClap(DrumVoice& v, float* outL, float* outR, int n) {
     const float pL = panL(kDrumPan[Clap]);
     const float pR = panR(kDrumPan[Clap]);
 
+    // Resonant 2-pole bandpass biquad centred at baseHz (classic 808/909
+    // clap sits around 1.0–1.8 kHz with Q ≈ 1.8). SR-invariant.
+    const float bpHz  = std::min(baseHz, sr * 0.45f);
+    const float w0    = 2.0f * 3.14159265f * bpHz / sr;
+    const float sinW  = std::sin(w0), cosW = std::cos(w0);
+    const float alpha = sinW / (2.0f * 1.8f);
+    const float a0    = 1.0f + alpha;
+    const float b0    = (sinW * 0.5f) / a0;
+    const float a1    = (-2.0f * cosW) / a0;
+    const float a2    = (1.0f - alpha) / a0;
+
     for (int i = 0; i < n; ++i) {
         if (v.stage == 0) {
             v.ampLevel += atkInc;
@@ -331,19 +349,13 @@ void DrumSynth::renderClap(DrumVoice& v, float* outL, float* outR, int n) {
         v.phases[0] *= burstCoef;
         const float burstAmp = std::max(static_cast<float>(v.phases[0]), 0.55f);
 
-        // Noise centred via simple two-pole BP approximation — same
-        // simplified DF-I as the snare, accuracy not critical.
-        const float n_ = (randFloat() - 0.5f) * 2.0f;
-        v.bpZ1 = 0.92f * v.bpZ1 + 0.08f * n_;     // soft lowpass
-        const float shaped = (n_ - v.bpZ1) * 0.7f;  // highpass component
+        // White noise through DF-II Transposed bandpass biquad
+        const float x = (randFloat() - 0.5f) * 2.0f;
+        const float y = b0 * x + v.bpZ1;
+        v.bpZ1 = -a1 * y + v.bpZ2;
+        v.bpZ2 = -b0 * x - a2 * y;
 
-        // Centre frequency tilt — multiply by sine of base wraparound
-        // to shift the noise spectrum up; modest effect.
-        v.phase0 += baseHz / m_sampleRate;
-        if (v.phase0 >= 1.0) v.phase0 -= 1.0;
-        const float tilt = std::sin(static_cast<float>(v.phase0) * 6.2831853f) * 0.3f + 0.7f;
-
-        float out = shaped * tilt * burstAmp * v.ampLevel * v.velocity;
+        float out = y * 1.65f * burstAmp * v.ampLevel * v.velocity;
         out = drive(out, drv);
         outL[i] += out * pL;
         outR[i] += out * pR;
@@ -370,6 +382,7 @@ void DrumSynth::renderTom(DrumVoice& v, float* outL, float* outR, int n,
 
     const float pL = panL(kDrumPan[slot]);
     const float pR = panR(kDrumPan[slot]);
+    const float stickCoef = std::exp(-1.0f / std::max(1.0f, 0.0018f * sr));
 
     for (int i = 0; i < n; ++i) {
         if (v.stage == 0) {
@@ -386,7 +399,7 @@ void DrumSynth::renderTom(DrumVoice& v, float* outL, float* outR, int n,
             v.justTriggered = false;
         } else {
             v.phases[0] *= pitchCoef;
-            v.phases[2] *= 0.985f;
+            v.phases[2] *= stickCoef;
         }
         const double freq = baseHz * (1.0f + static_cast<float>(v.phases[0]) * 0.4f);
         v.phase0 += freq / m_sampleRate;
@@ -412,57 +425,69 @@ void DrumSynth::renderTom(DrumVoice& v, float* outL, float* outR, int n,
 void DrumSynth::renderHiHat(DrumVoice& v, float* outL, float* outR, int n,
                              bool open, int slot) {
     const int pBase = open ? pOHHTune : pCHHTune;
-    const float baseHz = tuneToHz(m_params[pBase + 0], 6000.0f, 14000.0f);
+    const float tune   = m_params[pBase + 0];
+    // 6-oscillator metallic cluster in the classic TR-808 180–450 Hz base range
+    // (produces a dense inharmonic spectrum well below Nyquist), then carved by
+    // a resonant 2-pole high-pass biquad at 5.5–10.5 kHz.
+    const float baseHz = tuneToHz(tune, 180.0f, 450.0f);
+    const float hpHz   = std::min(tuneToHz(tune, 5500.0f, 10500.0f),
+                                  static_cast<float>(m_sampleRate) * 0.44f);
     const float atkMs  = m_params[pBase + 1];
     const float decMs  = m_params[pBase + 2];
     const float drv    = m_params[pBase + 3];
 
-    const float sr      = static_cast<float>(m_sampleRate);
-    const float atkInc  = 1.0f / std::max(1.0f, atkMs * 0.001f * sr);
-    const float decCoef = std::exp(-1.0f / std::max(0.001f, decMs * 0.001f * sr));
+    const float sr        = static_cast<float>(m_sampleRate);
+    const float atkInc    = 1.0f / std::max(1.0f, atkMs * 0.001f * sr);
+    const float decCoef   = std::exp(-1.0f / std::max(0.001f, decMs * 0.001f * sr));
+    const float chokeCoef = std::exp(-1.0f / std::max(1.0f, 0.0025f * sr));
+
+    // 2-pole high-pass biquad (Q = 1.1 for crisp metallic sizzle, zero mud)
+    const float w0    = 2.0f * 3.14159265f * hpHz / sr;
+    const float sinW  = std::sin(w0), cosW = std::cos(w0);
+    const float alpha = sinW / (2.0f * 1.1f);
+    const float a0    = 1.0f + alpha;
+    const float b0    = ((1.0f + cosW) * 0.5f) / a0;
+    const float b1    = -(1.0f + cosW) / a0;
+    const float b2    = b0;
+    const float a1    = (-2.0f * cosW) / a0;
+    const float a2    = (1.0f - alpha) / a0;
 
     const float pL = panL(kDrumPan[slot]);
     const float pR = panR(kDrumPan[slot]);
 
-    // Pre-compute per-partial increments. baseHz is the lowest
-    // partial; the others are scaled up by kHiHatRatios. Keeps the
-    // metallic spectrum coherent under the Tune knob.
     double inc[6];
     for (int p = 0; p < 6; ++p)
         inc[p] = baseHz * kHiHatRatios[p] / m_sampleRate;
 
-    // Hi-hat doesn't use phases[0] as an envelope (oscillator phases
-    // start at 0 and don't need first-sample initialisation), but we
-    // still clear justTriggered for consistency — tests assert it's
-    // false once any render has run.
     v.justTriggered = false;
 
     for (int i = 0; i < n; ++i) {
-        if (v.stage == 0) {
+        if (v.choking) {
+            v.ampLevel *= chokeCoef;
+            if (v.ampLevel < 0.0001f) { v.active = false; v.choking = false; return; }
+        } else if (v.stage == 0) {
             v.ampLevel += atkInc;
             if (v.ampLevel >= 1.0f) { v.ampLevel = 1.0f; v.stage = 1; }
         } else {
             v.ampLevel *= decCoef;
             if (v.ampLevel < 0.0001f) { v.active = false; return; }
         }
-        // Sum 6 squares — produces an inharmonic metallic spectrum.
-        // Square-wave sums create the classic 808 hi-hat colour.
+        // Sum 6 inharmonic square waves + touch of white noise BEFORE the HPF
+        // so both metallic partials and air are cleanly high-passed (zero rumble).
         float sum = 0.0f;
         for (int p = 0; p < 6; ++p) {
             v.phases[p] += inc[p];
             if (v.phases[p] >= 1.0) v.phases[p] -= 1.0;
             sum += (v.phases[p] < 0.5) ? 1.0f : -1.0f;
         }
-        sum *= 0.16f;   // 1/6 with some headroom
+        const float raw = sum * 0.16f + (randFloat() - 0.5f) * 0.45f;
 
-        // High-pass via leaky-integrator subtraction (cheap one-pole HP).
-        // bpZ1 holds running average; output is signal minus average.
-        v.bpZ1 = 0.985f * v.bpZ1 + 0.015f * sum;
-        float hp = sum - v.bpZ1;
+        // DF-II Transposed 2-pole HPF
+        const float hp = b0 * raw + v.bpZ1;
+        v.bpZ1 = b1 * raw - a1 * hp + v.bpZ2;
+        v.bpZ2 = b2 * raw - a2 * hp;
 
-        // Add a touch of bandpassed noise to break up the periodicity.
-        const float n_ = (randFloat() - 0.5f) * 0.3f;
-        float out = (hp + n_) * v.ampLevel * v.velocity;
+        float out = hp * 1.15f * v.ampLevel * v.velocity;
         out = drive(out, drv);
         outL[i] += out * pL;
         outR[i] += out * pR;
@@ -471,7 +496,10 @@ void DrumSynth::renderHiHat(DrumVoice& v, float* outL, float* outR, int n,
 }
 
 void DrumSynth::renderTambourine(DrumVoice& v, float* outL, float* outR, int n) {
-    const float baseHz = tuneToHz(m_params[pTambTune], 4000.0f, 10000.0f);
+    const float tune   = m_params[pTambTune];
+    const float baseHz = tuneToHz(tune, 2600.0f, 5200.0f);
+    const float hpHz   = std::min(tuneToHz(tune, 4500.0f, 8500.0f),
+                                  static_cast<float>(m_sampleRate) * 0.44f);
     const float atkMs  = m_params[pTambAttack];
     const float decMs  = m_params[pTambDecay];
     const float drv    = m_params[pTambDrive];
@@ -480,16 +508,27 @@ void DrumSynth::renderTambourine(DrumVoice& v, float* outL, float* outR, int n) 
     const float atkInc  = 1.0f / std::max(1.0f, atkMs * 0.001f * sr);
     const float decCoef = std::exp(-1.0f / std::max(0.001f, decMs * 0.001f * sr));
 
+    // 2-pole HPF for the bead noise so there is no low/mid mud
+    const float w0    = 2.0f * 3.14159265f * hpHz / sr;
+    const float sinW  = std::sin(w0), cosW = std::cos(w0);
+    const float alpha = sinW / (2.0f * 0.85f);
+    const float a0    = 1.0f + alpha;
+    const float b0    = ((1.0f + cosW) * 0.5f) / a0;
+    const float b1    = -(1.0f + cosW) / a0;
+    const float b2    = b0;
+    const float a1    = (-2.0f * cosW) / a0;
+    const float a2    = (1.0f - alpha) / a0;
+
     const float pL = panL(kDrumPan[Tambourine]);
     const float pR = panR(kDrumPan[Tambourine]);
 
     double inc[4];
-    for (int p = 0; p < 4; ++p)
-        inc[p] = baseHz * kTambRatios[p] / m_sampleRate;
+    for (int p = 0; p < 4; ++p) {
+        const double hz = std::min(static_cast<double>(baseHz * kTambRatios[p]),
+                                   m_sampleRate * 0.42);
+        inc[p] = hz / m_sampleRate;
+    }
 
-    // Tambourine, like the hi-hat, only uses phases[] as oscillator
-    // phases starting at 0 — clear the justTriggered flag for
-    // consistency with the rest of the renderers.
     v.justTriggered = false;
 
     for (int i = 0; i < n; ++i) {
@@ -500,18 +539,22 @@ void DrumSynth::renderTambourine(DrumVoice& v, float* outL, float* outR, int n) 
             v.ampLevel *= decCoef;
             if (v.ampLevel < 0.0001f) { v.active = false; return; }
         }
-        // 4 sines (cleaner than squares for the jingle character).
+        // 4 inharmonic jingle sines
         float sum = 0.0f;
         for (int p = 0; p < 4; ++p) {
             v.phases[p] += inc[p];
             if (v.phases[p] >= 1.0) v.phases[p] -= 1.0;
             sum += std::sin(static_cast<float>(v.phases[p]) * 6.2831853f);
         }
-        sum *= 0.20f;
+        sum *= 0.22f;
 
-        // Add bright noise — the tambourine's beads.
-        const float n_ = (randFloat() - 0.5f) * 1.2f;
-        float out = (sum * 0.4f + n_ * 0.6f) * v.ampLevel * v.velocity;
+        // High-passed bright noise — the tambourine's shimmer beads
+        const float x = (randFloat() - 0.5f) * 2.0f;
+        const float hpNoise = b0 * x + v.bpZ1;
+        v.bpZ1 = b1 * x - a1 * hpNoise + v.bpZ2;
+        v.bpZ2 = b2 * x - a2 * hpNoise;
+
+        float out = (sum * 0.45f + hpNoise * 0.65f) * v.ampLevel * v.velocity;
         out = drive(out, drv);
         outL[i] += out * pL;
         outR[i] += out * pR;

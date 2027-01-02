@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "House 909 Groove 124",
+  "genre": "House",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 124.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 0.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 124.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": false,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 5806
+      },
+      {
+        "index": 1,
+        "sliceStart": 5806,
+        "sliceEnd": 11612
+      },
+      {
+        "index": 2,
+        "sliceStart": 11612,
+        "sliceEnd": 17418
+      },
+      {
+        "index": 3,
+        "sliceStart": 17418,
+        "sliceEnd": 23224
+      },
+      {
+        "index": 4,
+        "sliceStart": 23224,
+        "sliceEnd": 29030
+      },
+      {
+        "index": 5,
+        "sliceStart": 29030,
+        "sliceEnd": 34836
+      },
+      {
+        "index": 6,
+        "sliceStart": 34836,
+        "sliceEnd": 40642
+      },
+      {
+        "index": 7,
+        "sliceStart": 40642,
+        "sliceEnd": 46448
+      },
+      {
+        "index": 8,
+        "sliceStart": 46448,
+        "sliceEnd": 52254
+      },
+      {
+        "index": 9,
+        "sliceStart": 52254,
+        "sliceEnd": 58060
+      },
+      {
+        "index": 10,
+        "sliceStart": 58060,
+        "sliceEnd": 63866
+      },
+      {
+        "index": 11,
+        "sliceStart": 63866,
+        "sliceEnd": 69672
+      },
+      {
+        "index": 12,
+        "sliceStart": 69672,
+        "sliceEnd": 75478
+      },
+      {
+        "index": 13,
+        "sliceStart": 75478,
+        "sliceEnd": 81284
+      },
+      {
+        "index": 14,
+        "sliceStart": 81284,
+        "sliceEnd": 87090
+      },
+      {
+        "index": 15,
+        "sliceStart": 87090,
+        "sliceEnd": 92903
+      }
+    ]
+  }
+}

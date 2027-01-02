@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "EBM Stomp 132",
+  "genre": "Industrial",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 132.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 132.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 5454
+      },
+      {
+        "index": 1,
+        "sliceStart": 5454,
+        "sliceEnd": 10908
+      },
+      {
+        "index": 2,
+        "sliceStart": 10908,
+        "sliceEnd": 16362
+      },
+      {
+        "index": 3,
+        "sliceStart": 16362,
+        "sliceEnd": 21816
+      },
+      {
+        "index": 4,
+        "sliceStart": 21816,
+        "sliceEnd": 27270
+      },
+      {
+        "index": 5,
+        "sliceStart": 27270,
+        "sliceEnd": 32724
+      },
+      {
+        "index": 6,
+        "sliceStart": 32724,
+        "sliceEnd": 38178
+      },
+      {
+        "index": 7,
+        "sliceStart": 38178,
+        "sliceEnd": 43632
+      },
+      {
+        "index": 8,
+        "sliceStart": 43632,
+        "sliceEnd": 49086
+      },
+      {
+        "index": 9,
+        "sliceStart": 49086,
+        "sliceEnd": 54540
+      },
+      {
+        "index": 10,
+        "sliceStart": 54540,
+        "sliceEnd": 59994
+      },
+      {
+        "index": 11,
+        "sliceStart": 59994,
+        "sliceEnd": 65448
+      },
+      {
+        "index": 12,
+        "sliceStart": 65448,
+        "sliceEnd": 70902
+      },
+      {
+        "index": 13,
+        "sliceStart": 70902,
+        "sliceEnd": 76356
+      },
+      {
+        "index": 14,
+        "sliceStart": 76356,
+        "sliceEnd": 81810
+      },
+      {
+        "index": 15,
+        "sliceStart": 81810,
+        "sliceEnd": 87273
+      }
+    ]
+  }
+}

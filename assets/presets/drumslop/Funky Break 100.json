@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Funky Break 100",
+  "genre": "Funk",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 100.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 100.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 7200
+      },
+      {
+        "index": 1,
+        "sliceStart": 7200,
+        "sliceEnd": 14400
+      },
+      {
+        "index": 2,
+        "sliceStart": 14400,
+        "sliceEnd": 21600
+      },
+      {
+        "index": 3,
+        "sliceStart": 21600,
+        "sliceEnd": 28800
+      },
+      {
+        "index": 4,
+        "sliceStart": 28800,
+        "sliceEnd": 36000
+      },
+      {
+        "index": 5,
+        "sliceStart": 36000,
+        "sliceEnd": 43200
+      },
+      {
+        "index": 6,
+        "sliceStart": 43200,
+        "sliceEnd": 50400
+      },
+      {
+        "index": 7,
+        "sliceStart": 50400,
+        "sliceEnd": 57600
+      },
+      {
+        "index": 8,
+        "sliceStart": 57600,
+        "sliceEnd": 64800
+      },
+      {
+        "index": 9,
+        "sliceStart": 64800,
+        "sliceEnd": 72000
+      },
+      {
+        "index": 10,
+        "sliceStart": 72000,
+        "sliceEnd": 79200
+      },
+      {
+        "index": 11,
+        "sliceStart": 79200,
+        "sliceEnd": 86400
+      },
+      {
+        "index": 12,
+        "sliceStart": 86400,
+        "sliceEnd": 93600
+      },
+      {
+        "index": 13,
+        "sliceStart": 93600,
+        "sliceEnd": 100800
+      },
+      {
+        "index": 14,
+        "sliceStart": 100800,
+        "sliceEnd": 108000
+      },
+      {
+        "index": 15,
+        "sliceStart": 108000,
+        "sliceEnd": 115200
+      }
+    ]
+  }
+}

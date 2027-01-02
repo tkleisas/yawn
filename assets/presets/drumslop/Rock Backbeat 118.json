@@ -1,0 +1,68 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "Rock Backbeat 118",
+  "genre": "Rock",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 8.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 118.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 0.0
+  },
+  "extraState": {
+    "sliceCount": 8,
+    "sliceMode": 1,
+    "originalBPM": 118.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": false,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 12203
+      },
+      {
+        "index": 1,
+        "sliceStart": 12203,
+        "sliceEnd": 24406
+      },
+      {
+        "index": 2,
+        "sliceStart": 24406,
+        "sliceEnd": 36609
+      },
+      {
+        "index": 3,
+        "sliceStart": 36609,
+        "sliceEnd": 48812
+      },
+      {
+        "index": 4,
+        "sliceStart": 48812,
+        "sliceEnd": 61015
+      },
+      {
+        "index": 5,
+        "sliceStart": 61015,
+        "sliceEnd": 73218
+      },
+      {
+        "index": 6,
+        "sliceStart": 73218,
+        "sliceEnd": 85421
+      },
+      {
+        "index": 7,
+        "sliceStart": 85421,
+        "sliceEnd": 97627
+      }
+    ]
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "deviceId": "drumslop",
+  "deviceName": "DrumSlop",
+  "name": "DnB Break 172",
+  "genre": "DnB",
+  "instrument": "Drums",
+  "params": {
+    "Slice Count": 16.0,
+    "Slice Mode": 1.0,
+    "Orig BPM": 172.0,
+    "Base Note": 36.0,
+    "Swing": 0.0,
+    "Volume": 0.85,
+    "Choke Mode": 1.0
+  },
+  "extraState": {
+    "sliceCount": 16,
+    "sliceMode": 1,
+    "originalBPM": 172.0,
+    "baseNote": 36,
+    "swing": 0.0,
+    "volume": 0.85,
+    "chokeMode": true,
+    "loopFile": "loop.wav",
+    "pads": [
+      {
+        "index": 0,
+        "sliceStart": 0,
+        "sliceEnd": 4186
+      },
+      {
+        "index": 1,
+        "sliceStart": 4186,
+        "sliceEnd": 8372
+      },
+      {
+        "index": 2,
+        "sliceStart": 8372,
+        "sliceEnd": 12558
+      },
+      {
+        "index": 3,
+        "sliceStart": 12558,
+        "sliceEnd": 16744
+      },
+      {
+        "index": 4,
+        "sliceStart": 16744,
+        "sliceEnd": 20930
+      },
+      {
+        "index": 5,
+        "sliceStart": 20930,
+        "sliceEnd": 25116
+      },
+      {
+        "index": 6,
+        "sliceStart": 25116,
+        "sliceEnd": 29302
+      },
+      {
+        "index": 7,
+        "sliceStart": 29302,
+        "sliceEnd": 33488
+      },
+      {
+        "index": 8,
+        "sliceStart": 33488,
+        "sliceEnd": 37674
+      },
+      {
+        "index": 9,
+        "sliceStart": 37674,
+        "sliceEnd": 41860
+      },
+      {
+        "index": 10,
+        "sliceStart": 41860,
+        "sliceEnd": 46046
+      },
+      {
+        "index": 11,
+        "sliceStart": 46046,
+        "sliceEnd": 50232
+      },
+      {
+        "index": 12,
+        "sliceStart": 50232,
+        "sliceEnd": 54418
+      },
+      {
+        "index": 13,
+        "sliceStart": 54418,
+        "sliceEnd": 58604
+      },
+      {
+        "index": 14,
+        "sliceStart": 58604,
+        "sliceEnd": 62790
+      },
+      {
+        "index": 15,
+        "sliceStart": 62790,
+        "sliceEnd": 66977
+      }
+    ]
+  }
+}

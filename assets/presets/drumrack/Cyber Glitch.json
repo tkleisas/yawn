@@ -1,0 +1,158 @@
+{
+  "deviceId": "drumrack",
+  "deviceName": "Drum Rack",
+  "name": "Cyber Glitch",
+  "genre": "Experimental",
+  "instrument": "Drums",
+  "params": {
+    "Volume": 0.85,
+    "Pad Volume": 1.0,
+    "Pad Pan": 0.0,
+    "Pad Pitch": 0.0,
+    "Choke": 0.0,
+    "Attack": 0.001,
+    "Decay": 10.0,
+    "Start": 0.0,
+    "End": 1.0,
+    "Cutoff": 20000.0,
+    "Reso": 0.0,
+    "Flt Type": 0.0,
+    "Vel Sens": 1.0
+  },
+  "extraState": {
+    "volume": 0.85,
+    "pads": [
+      {
+        "note": 36,
+        "name": "Zap Kick",
+        "sampleFile": "pad_036.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 37,
+        "name": "Bit Click",
+        "sampleFile": "pad_037.wav",
+        "volume": 1.0,
+        "pan": -0.2,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 38,
+        "name": "Comb Snare",
+        "sampleFile": "pad_038.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 39,
+        "name": "Stutter Clap",
+        "sampleFile": "pad_039.wav",
+        "volume": 1.0,
+        "pan": -0.25,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 40,
+        "name": "Sub Pulse",
+        "sampleFile": "pad_040.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 41,
+        "name": "FM Low Perc",
+        "sampleFile": "pad_041.wav",
+        "volume": 1.0,
+        "pan": -0.3,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 42,
+        "name": "Glitch CHH",
+        "sampleFile": "pad_042.wav",
+        "volume": 1.0,
+        "pan": 0.3,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 43,
+        "name": "Comb Low",
+        "sampleFile": "pad_043.wav",
+        "volume": 1.0,
+        "pan": -0.15,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 44,
+        "name": "Micro Tick",
+        "sampleFile": "pad_044.wav",
+        "volume": 1.0,
+        "pan": 0.3,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 45,
+        "name": "FM Mid Perc",
+        "sampleFile": "pad_045.wav",
+        "volume": 1.0,
+        "pan": 0.2,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 46,
+        "name": "Glitch OHH",
+        "sampleFile": "pad_046.wav",
+        "volume": 1.0,
+        "pan": 0.3,
+        "pitchAdjust": 0.0,
+        "chokeGroup": 1
+      },
+      {
+        "note": 47,
+        "name": "Laser Tom",
+        "sampleFile": "pad_047.wav",
+        "volume": 1.0,
+        "pan": 0.35,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 48,
+        "name": "Data Burst",
+        "sampleFile": "pad_048.wav",
+        "volume": 1.0,
+        "pan": -0.35,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 49,
+        "name": "Metal Shard",
+        "sampleFile": "pad_049.wav",
+        "volume": 1.0,
+        "pan": -0.25,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 50,
+        "name": "Alien Bell",
+        "sampleFile": "pad_050.wav",
+        "volume": 1.0,
+        "pan": 0.35,
+        "pitchAdjust": 0.0
+      },
+      {
+        "note": 51,
+        "name": "Rev Glitch",
+        "sampleFile": "pad_051.wav",
+        "volume": 1.0,
+        "pan": 0.0,
+        "pitchAdjust": 0.0
+      }
+    ]
+  }
+}
