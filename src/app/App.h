@@ -305,6 +305,9 @@ private:
     // clone-swap (PianoRollPanel::setOnReplaceClip).
     midi::MidiClip* replaceEditedMidiClip(const midi::MidiClip* oldClip,
                                           std::unique_ptr<midi::MidiClip> newClip);
+    void pushMidiClipUndo(const std::string& description,
+                          const midi::MidiClip* liveClip,
+                          std::unique_ptr<midi::MidiClip> beforeSnapshot);
 
     // Install a MIDI clip into a known (track, scene) slot, retiring the
     // previous clip via the graveyard and live-re-pointing the audio

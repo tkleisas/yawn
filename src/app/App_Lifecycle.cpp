@@ -133,6 +133,15 @@ bool App::init() {
     // Load application icon — set window icon and create GL texture for About dialog
     {
         auto icon = util::loadIcon("assets/icon.png");
+        if (icon.pixels.empty()) {
+            if (const char* base = SDL_GetBasePath()) {
+                auto basePath = std::filesystem::path(base);
+                icon = util::loadIcon((basePath / "assets/icon.png").string());
+                if (icon.pixels.empty()) {
+                    icon = util::loadIcon((basePath / "../share/icons/hicolor/512x512/apps/com.yawn.daw.png").string());
+                }
+            }
+        }
         if (!icon.pixels.empty()) {
             // SDL3 window icon
             SDL_Surface* surface = SDL_CreateSurfaceFrom(
@@ -177,6 +186,12 @@ bool App::init() {
         [this](const midi::MidiClip* oldClip,
                std::unique_ptr<midi::MidiClip> newClip) {
             return replaceEditedMidiClip(oldClip, std::move(newClip));
+        });
+    m_pianoRoll->setOnCommitUndo(
+        [this](const std::string& desc,
+               const midi::MidiClip* liveClip,
+               std::unique_ptr<midi::MidiClip> beforeSnapshot) {
+            pushMidiClipUndo(desc, liveClip, std::move(beforeSnapshot));
         });
     m_sessionPanel->init(&m_project, &m_audioEngine, &m_undoManager);
     m_mixerPanel->init(&m_project, &m_audioEngine, &m_midiEngine, &m_undoManager);

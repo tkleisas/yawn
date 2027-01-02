@@ -9,4 +9,4 @@ Terminal=false
 Categories=AudioVideo;Audio;AudioVideoEditing;Music;
 Keywords=DAW;audio;music;synth;sequencer;VST3;MIDI;
 StartupNotify=true
-StartupWMClass=Y.A.W.N
+StartupWMClass=com.yawn.daw

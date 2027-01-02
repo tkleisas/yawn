@@ -197,7 +197,10 @@ public:
         m_loopBtn.setLabel("Loop");
         m_loopBtn.setAccentColor(Color{80, 220, 100});
         m_loopBtn.setOnChange([this](bool on) {
-            if (m_clip) m_clip->setLoop(on);
+            if (!m_clip || m_clip->loop() == on) return;
+            auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
+            m_clip->setLoop(on);
+            commitSingleUndo("Toggle Clip Loop", std::move(before));
         });
 
         // Vel — v2 FwToggle. Soft-blue accent for the show-lane state.
@@ -250,7 +253,25 @@ public:
         m_source = source;
         m_selectedNotes.clear();
         m_dragMode = Drag::None;
+        m_dragBeforeClip.reset();
+        m_dragUndoDesc.clear();
+        m_dragDidClone = false;
         if (clip) centerOnContent();
+    }
+
+    // Re-point m_clip after an external swap (e.g. Undo/Redo) without
+    // resetting scroll/zoom or recentering the view.
+    void refreshClipPointer(midi::MidiClip* liveClip) {
+        m_clip = liveClip;
+        m_selectedNotes.clear();
+        m_dragMode = Drag::None;
+        m_velDragging = false;
+        m_velDragNoteIdx = -1;
+        m_dragBeforeClip.reset();
+        m_dragUndoDesc.clear();
+        m_dragDidClone = false;
+        if (m_clip) m_loopBtn.setState(m_clip->loop(), ValueChangeSource::Automation);
+        invalidate();
     }
 
     Source source() const { return m_source; }
@@ -270,6 +291,16 @@ public:
         std::function<midi::MidiClip*(const midi::MidiClip*,
                                       std::unique_ptr<midi::MidiClip>)>;
     void setOnReplaceClip(ReplaceClipCallback cb) { m_onReplaceClip = std::move(cb); }
+
+    // Host hook for per-gesture Undo/Redo. Called once at the end of each
+    // piano-roll edit (note draw, delete, move, resize, velocity, loop,
+    // clip ops, arrow nudge) with a human description, the current live
+    // clip pointer, and a snapshot of the clip taken before the edit.
+    using CommitUndoCallback =
+        std::function<void(const std::string&,
+                           const midi::MidiClip*,
+                           std::unique_ptr<midi::MidiClip>)>;
+    void setOnCommitUndo(CommitUndoCallback cb) { m_onCommitUndo = std::move(cb); }
 
     void setTransport(const audio::Transport* t) { m_transport = t; }
 
@@ -429,8 +460,34 @@ private:
     }
 
     void startResize(int idx) {
+        beginDragUndo("Resize Note");
         m_dragMode = Drag::Resize;
         m_origDur = m_clip->note(idx).duration;
+    }
+
+    void beginDragUndo(const char* desc) {
+        if (m_clip && m_onCommitUndo) {
+            m_dragBeforeClip = m_clip->clone();
+            m_dragUndoDesc = desc ? desc : "Edit MIDI Clip";
+        } else {
+            m_dragBeforeClip.reset();
+            m_dragUndoDesc.clear();
+        }
+    }
+
+    void commitDragUndo(bool changed = true) {
+        if (changed && m_dragBeforeClip && m_clip && m_onCommitUndo) {
+            m_onCommitUndo(m_dragUndoDesc, m_clip, std::move(m_dragBeforeClip));
+        }
+        m_dragBeforeClip.reset();
+        m_dragUndoDesc.clear();
+        m_dragDidClone = false;
+    }
+
+    void commitSingleUndo(const char* desc, std::unique_ptr<midi::MidiClip> before) {
+        if (before && m_clip && m_onCommitUndo) {
+            m_onCommitUndo(desc ? desc : "Edit MIDI Clip", m_clip, std::move(before));
+        }
     }
 
 #ifdef YAWN_TEST_BUILD
@@ -529,6 +586,8 @@ private:
         }
         if (hitIdx < 0) return true;
 
+        beginDragUndo("Edit Velocity");
+
         float velFrac = 1.0f - std::clamp((my - m_velY - 2.0f) / (kVelLaneH - 4.0f), 0.0f, 1.0f);
         uint16_t newVel = static_cast<uint16_t>(std::clamp(velFrac * 65535.0f, 1.0f, 65535.0f));
 
@@ -612,12 +671,14 @@ private:
 
         // Near loop start handle? (within 8px)
         if (std::abs(mx - startX) < 8.0f) {
+            beginDragUndo("Edit Clip Loop");
             m_dragMode = Drag::LoopStart;
             captureMouse();
             return true;
         }
         // Near loop end handle?
         if (std::abs(mx - endX) < 8.0f) {
+            beginDragUndo("Edit Clip Loop");
             m_dragMode = Drag::LoopEnd;
             captureMouse();
             return true;
@@ -645,6 +706,8 @@ private:
         if (!m_clip) return;
         double loopStart = m_clip->loopStartBeat();
         double len = m_clip->lengthBeats();
+        auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
+        const char* undoDesc = nullptr;
 
         // All clip ops are structural (insert/erase/length), so they
         // run inside editClip on a clone that is then swapped in as the
@@ -653,6 +716,7 @@ private:
         switch (op) {
         case 0: { // Dup — duplicate selected notes
             if (m_selectedNotes.empty()) break;
+            undoDesc = "Duplicate Notes";
             std::vector<midi::MidiNote> copies;
             double minBeat = 1e9, maxEndBeat = 0;
             for (int idx : m_selectedNotes) {
@@ -679,6 +743,7 @@ private:
             break;
         }
         case 1: { // x2 — double clip by repeating content
+            undoDesc = "Double Clip";
             int count = m_clip->noteCount();
             double regionLen = len - loopStart;
             std::vector<midi::MidiNote> copies;
@@ -697,6 +762,7 @@ private:
             break;
         }
         case 2: { // /2 — halve clip
+            undoDesc = "Halve Clip";
             double newLen = loopStart + (len - loopStart) * 0.5;
             editClip([&](midi::MidiClip& c) {
                 for (int i = c.noteCount() - 1; i >= 0; --i) {
@@ -709,6 +775,7 @@ private:
             break;
         }
         case 3: { // Rev — reverse note positions
+            undoDesc = "Reverse Notes";
             int count = m_clip->noteCount();
             std::vector<midi::MidiNote> notes;
             for (int i = 0; i < count; ++i)
@@ -726,6 +793,8 @@ private:
             break;
         }
         case 4: // Clr — clear all notes
+            if (m_clip->noteCount() == 0) break;
+            undoDesc = "Clear Notes";
             editClip([&](midi::MidiClip& c) {
                 while (c.noteCount() > 0)
                     c.removeNote(c.noteCount() - 1);
@@ -734,6 +803,7 @@ private:
             break;
         case 5: { // Set 1.1.1 here — crop clip to loop start
             if (loopStart <= 0) break;
+            undoDesc = "Crop Clip";
             editClip([&](midi::MidiClip& c) {
                 // Remove notes that end before loop start
                 for (int i = c.noteCount() - 1; i >= 0; --i) {
@@ -767,6 +837,8 @@ private:
             break;
         }
         }
+        if (undoDesc)
+            commitSingleUndo(undoDesc, std::move(before));
         if (m_onLengthChanged) m_onLengthChanged();
     }
 
@@ -925,7 +997,9 @@ private:
 
     void deleteNote(int idx) {
         if (!m_clip || idx < 0 || idx >= m_clip->noteCount()) return;
+        auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
         editClip([&](midi::MidiClip& c) { c.removeNote(idx); });
+        commitSingleUndo("Delete Note", std::move(before));
         // Renumber selection: remove idx, shift down indices > idx
         std::set<int> updated;
         for (int s : m_selectedNotes) {
@@ -1006,6 +1080,10 @@ private:
     Source m_source   = Source::Session;
     LengthChangedCallback m_onLengthChanged;
     ReplaceClipCallback   m_onReplaceClip;
+    CommitUndoCallback    m_onCommitUndo;
+    std::unique_ptr<midi::MidiClip> m_dragBeforeClip;
+    std::string                     m_dragUndoDesc;
+    bool                            m_dragDidClone = false;
     bool  m_open      = false;
     double m_playBeat  = 0.0;
     bool  m_midiPlaying = false;

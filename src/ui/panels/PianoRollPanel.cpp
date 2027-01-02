@@ -215,11 +215,14 @@ bool PianoRollPanel::onMouseDown(MouseEvent& e) {
                 startResize(hit);
                 captureMouse();
             } else if (!m_selectedNotes.empty()) {
+                beginDragUndo(ctrl ? "Duplicate Notes" : "Move Notes");
+                m_dragDidClone = ctrl;
                 if (ctrl) hit = cloneSelectionInPlace(hit);
                 startMove(hit);
                 captureMouse();
             }
         } else {
+            beginDragUndo("Draw Note");
             createNote(beat, pitch);
             m_dragMode = Drag::DrawLen;
             captureMouse();
@@ -240,12 +243,15 @@ bool PianoRollPanel::onMouseDown(MouseEvent& e) {
                 startResize(hit);
                 captureMouse();
             } else if (!m_selectedNotes.empty()) {
+                beginDragUndo(ctrl ? "Duplicate Notes" : "Move Notes");
+                m_dragDidClone = ctrl;
                 if (ctrl) hit = cloneSelectionInPlace(hit);
                 startMove(hit);
                 captureMouse();
             }
         } else if (e.clickCount >= 2) {
             // Double-click empty cell in Select mode creates a note (Ableton style).
+            beginDragUndo("Draw Note");
             createNote(beat, pitch);
             m_dragMode = Drag::DrawLen;
             captureMouse();
@@ -462,6 +468,7 @@ bool PianoRollPanel::onMouseUp(MouseEvent& e) {
     if (m_velDragging) {
         m_velDragging = false;
         m_velDragNoteIdx = -1;
+        commitDragUndo(true);
         releaseMouse();
         return true;
     }
@@ -481,37 +488,70 @@ bool PianoRollPanel::onMouseUp(MouseEvent& e) {
         return true;
     }
     if (m_dragMode == Drag::LoopStart || m_dragMode == Drag::LoopEnd) {
+        bool changed = m_clip && m_dragBeforeClip &&
+            (std::abs(m_clip->loopStartBeat() - m_dragBeforeClip->loopStartBeat()) > 1e-9 ||
+             std::abs(m_clip->lengthBeats() - m_dragBeforeClip->lengthBeats()) > 1e-9);
+        commitDragUndo(changed);
         m_dragMode = Drag::None;
         releaseMouse();
         return true;
     }
-    if (m_dragMode == Drag::Move && !m_selectedNotes.empty() && m_clip) {
-        // The per-frame Move drag rewrote the selected notes' fields in
-        // place (safe — no realloc). On release we re-sort by removing
-        // and re-inserting them, which is structural, so it goes through
-        // editClip's clone-swap. Read the moved notes off the live clip
-        // first, then rebuild the selection against the new clip.
-        std::vector<midi::MidiNote> notes;
-        notes.reserve(m_selectedNotes.size());
-        std::vector<int> indices(m_selectedNotes.begin(), m_selectedNotes.end());
-        for (auto& n_idx : indices)
-            notes.push_back(m_clip->note(n_idx));
-        bool extended = false;
-        editClip([&](midi::MidiClip& c) {
-            for (int i = static_cast<int>(indices.size()) - 1; i >= 0; --i)
-                c.removeNote(indices[i]);
-            for (auto& n : notes) {
-                c.addNote(n);
-                double end = n.startBeat + n.duration;
-                if (end > c.lengthBeats()) { c.setLengthBeats(end); extended = true; }
+    if (m_dragMode == Drag::DrawLen) {
+        commitDragUndo(true);
+    } else if (m_dragMode == Drag::Resize && !m_selectedNotes.empty() && m_clip) {
+        int idx = *m_selectedNotes.begin();
+        bool changed = (idx >= 0 && idx < m_clip->noteCount()) &&
+            std::abs(m_clip->note(idx).duration - m_origDur) > 1e-9;
+        commitDragUndo(changed);
+    } else if (m_dragMode == Drag::Move && !m_selectedNotes.empty() && m_clip) {
+        // Check if any selected note actually moved (or was cloned on Ctrl+drag);
+        // a plain click-to-select shouldn't push a no-op undo entry or swap the clip.
+        bool moved = m_dragDidClone;
+        if (!moved) {
+            size_t k = 0;
+            for (int n_idx : m_selectedNotes) {
+                if (k < m_origPositions.size() && n_idx >= 0 && n_idx < m_clip->noteCount()) {
+                    const auto& n = m_clip->note(n_idx);
+                    if (std::abs(n.startBeat - m_origPositions[k].beat) > 1e-9 ||
+                        n.pitch != m_origPositions[k].pitch) {
+                        moved = true;
+                        break;
+                    }
+                }
+                ++k;
             }
-        });
-        m_selectedNotes.clear();
-        for (auto& n : notes) {
-            int found = findNote(n.startBeat, n.pitch);
-            if (found >= 0) m_selectedNotes.insert(found);
         }
-        if (extended && m_onLengthChanged) m_onLengthChanged();
+        if (moved) {
+            // The per-frame Move drag rewrote the selected notes' fields in
+            // place (safe — no realloc). On release we re-sort by removing
+            // and re-inserting them, which is structural, so it goes through
+            // editClip's clone-swap. Read the moved notes off the live clip
+            // first, then rebuild the selection against the new clip.
+            std::vector<midi::MidiNote> notes;
+            notes.reserve(m_selectedNotes.size());
+            std::vector<int> indices(m_selectedNotes.begin(), m_selectedNotes.end());
+            for (auto& n_idx : indices)
+                notes.push_back(m_clip->note(n_idx));
+            bool extended = false;
+            editClip([&](midi::MidiClip& c) {
+                for (int i = static_cast<int>(indices.size()) - 1; i >= 0; --i)
+                    c.removeNote(indices[i]);
+                for (auto& n : notes) {
+                    c.addNote(n);
+                    double end = n.startBeat + n.duration;
+                    if (end > c.lengthBeats()) { c.setLengthBeats(end); extended = true; }
+                }
+            });
+            m_selectedNotes.clear();
+            for (auto& n : notes) {
+                int found = findNote(n.startBeat, n.pitch);
+                if (found >= 0) m_selectedNotes.insert(found);
+            }
+            commitDragUndo(true);
+            if (extended && m_onLengthChanged) m_onLengthChanged();
+        } else {
+            commitDragUndo(false);
+        }
     } else if (m_dragMode == Drag::RubberBand && m_clip) {
         finalizeRubberBand();
     }
@@ -571,6 +611,7 @@ bool PianoRollPanel::handleKeyDown(int key, bool ctrl) {
         // app while the piano roll is open — e.g. blocking deletion of
         // the selected arrangement clip behind it.
         if (!m_selectedNotes.empty() && m_clip) {
+            auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
             std::vector<int> indices(m_selectedNotes.rbegin(), m_selectedNotes.rend());
             m_selectedNotes.clear();
             editClip([&](midi::MidiClip& c) {
@@ -579,38 +620,51 @@ bool PianoRollPanel::handleKeyDown(int key, bool ctrl) {
                         c.removeNote(idx);
                 }
             });
+            commitSingleUndo("Delete Notes", std::move(before));
             return true;
         }
         return false;
     }
 
     if (key == kLeft && !m_selectedNotes.empty() && m_clip) {
+        auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
+        bool changed = false;
         for (int idx : m_selectedNotes) {
             auto& n = m_clip->note(idx);
-            n.startBeat = std::max(0.0, n.startBeat - snapVal());
+            double next = std::max(0.0, n.startBeat - snapVal());
+            if (next != n.startBeat) { n.startBeat = next; changed = true; }
         }
+        if (changed) commitSingleUndo("Nudge Notes", std::move(before));
         return true;
     }
     if (key == kRight && !m_selectedNotes.empty() && m_clip) {
+        auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
         for (int idx : m_selectedNotes) {
             auto& n = m_clip->note(idx);
             n.startBeat += snapVal();
             autoExtend(n);
         }
+        commitSingleUndo("Nudge Notes", std::move(before));
         return true;
     }
     if (key == kUp && !m_selectedNotes.empty() && m_clip) {
+        auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
+        bool changed = false;
         for (int idx : m_selectedNotes) {
             auto& n = m_clip->note(idx);
-            if (n.pitch < 127) n.pitch += 1;
+            if (n.pitch < 127) { n.pitch += 1; changed = true; }
         }
+        if (changed) commitSingleUndo("Transpose Notes", std::move(before));
         return true;
     }
     if (key == kDown && !m_selectedNotes.empty() && m_clip) {
+        auto before = m_onCommitUndo ? m_clip->clone() : nullptr;
+        bool changed = false;
         for (int idx : m_selectedNotes) {
             auto& n = m_clip->note(idx);
-            if (n.pitch > 0) n.pitch -= 1;
+            if (n.pitch > 0) { n.pitch -= 1; changed = true; }
         }
+        if (changed) commitSingleUndo("Transpose Notes", std::move(before));
         return true;
     }
 

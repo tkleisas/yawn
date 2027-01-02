@@ -1666,6 +1666,8 @@ void AudioEngine::startMidiRecord(int trackIndex, int sceneIndex, bool overdub,
             m_transport.play();
         } else {
             m_transport.play();
+            m_clipEngine.resetQuantizeCheck();
+            m_midiClipEngine.resetQuantizeCheck();
         }
     } else if (m_transport.isCountingIn()) {
         // Another track armed the count-in; wait for it to finish,
@@ -1728,6 +1730,8 @@ void AudioEngine::startAudioRecord(int trackIndex, int sceneIndex, bool overdub,
             m_transport.play();
         } else {
             m_transport.play();
+            m_clipEngine.resetQuantizeCheck();
+            m_midiClipEngine.resetQuantizeCheck();
         }
     } else if (m_transport.isCountingIn()) {
         ars.pendingStart = true;
@@ -1883,8 +1887,14 @@ void AudioEngine::processCommands() {
                 m_clipEngine.scheduleClip(msg.trackIndex, msg.sceneIndex, msg.clip, msg.quantize, msg.clipAutomation, msg.followAction);
                 if (msg.trackIndex >= 0 && msg.trackIndex < kMaxTracks)
                     m_clipAutoRecordDisabled[msg.trackIndex] = msg.autoRecordDisabled;
-                if (!m_transport.isPlaying())
+                if (!m_transport.isPlaying()) {
                     m_transport.play();
+                    // Re-arm quantize-boundary detection on stopped → play so
+                    // quantized clips start immediately on bar 1 alongside
+                    // transport-synced plugins (instead of waiting for bar 2).
+                    m_clipEngine.resetQuantizeCheck();
+                    m_midiClipEngine.resetQuantizeCheck();
+                }
             }
             else if constexpr (std::is_same_v<T, StopClipMsg>) {
                 m_clipEngine.scheduleStop(msg.trackIndex, msg.quantize);
@@ -2006,8 +2016,11 @@ void AudioEngine::processCommands() {
                     m_midiClipEngine.scheduleClip(msg.trackIndex, msg.sceneIndex, msg.clip, msg.quantize, msg.clipAutomation, msg.followAction);
                     m_clipAutoRecordDisabled[msg.trackIndex] = msg.autoRecordDisabled;
                     // Auto-start transport if not playing
-                    if (!m_transport.isPlaying())
+                    if (!m_transport.isPlaying()) {
                         m_transport.play();
+                        m_clipEngine.resetQuantizeCheck();
+                        m_midiClipEngine.resetQuantizeCheck();
+                    }
                 }
             }
             else if constexpr (std::is_same_v<T, SetClipAutoRecordDisabledMsg>) {
@@ -2051,6 +2064,8 @@ void AudioEngine::processCommands() {
                         m_transport.play();
                     } else if (!m_transport.isPlaying()) {
                         m_transport.play();
+                        m_clipEngine.resetQuantizeCheck();
+                        m_midiClipEngine.resetQuantizeCheck();
                     }
                     // Auto-start per-track recording for all armed
                     // tracks. The explicit Start*RecordMsg path (App,

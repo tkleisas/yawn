@@ -846,6 +846,68 @@ midi::MidiClip* App::replaceEditedMidiClip(const midi::MidiClip* oldClip,
     return nullptr;
 }
 
+void App::pushMidiClipUndo(const std::string& description,
+                           const midi::MidiClip* liveClip,
+                           std::unique_ptr<midi::MidiClip> beforeSnapshot) {
+    if (!liveClip || !beforeSnapshot) return;
+
+    auto before = std::shared_ptr<midi::MidiClip>(std::move(beforeSnapshot));
+    auto after  = std::shared_ptr<midi::MidiClip>(liveClip->clone());
+
+    // Locate the clip by its stable container coordinates (session slot or
+    // arrangement clip index) so chained undo/redo steps work even as each
+    // step swaps in a fresh MidiClip instance via the graveyard.
+    for (int t = 0; t < m_project.numTracks(); ++t) {
+        for (int s = 0; s < m_project.numScenes(); ++s) {
+            if (m_project.getMidiClip(t, s) != liveClip) continue;
+            auto apply = [this, t, s](const std::shared_ptr<midi::MidiClip>& snap) {
+                if (t < 0 || t >= m_project.numTracks() ||
+                    s < 0 || s >= m_project.numScenes()) return;
+                const midi::MidiClip* oldPtr = m_project.getMidiClip(t, s);
+                midi::MidiClip* newPtr = m_project.setMidiClip(t, s, snap->clone());
+                if (oldPtr)
+                    m_audioEngine.sendCommand(audio::SwapMidiClipMsg{t, oldPtr, newPtr});
+                if (m_pianoRoll && m_pianoRoll->clip() == oldPtr)
+                    m_pianoRoll->refreshClipPointer(newPtr);
+                markDirty();
+            };
+            m_undoManager.push({
+                description,
+                [apply, before]() { apply(before); },
+                [apply, after]()  { apply(after); }
+            });
+            markDirty();
+            return;
+        }
+    }
+
+    for (int t = 0; t < m_project.numTracks(); ++t) {
+        auto& arr = m_project.track(t).arrangementClips;
+        for (size_t idx = 0; idx < arr.size(); ++idx) {
+            if (arr[idx].midiClip.get() != liveClip) continue;
+            auto apply = [this, t, idx](const std::shared_ptr<midi::MidiClip>& snap) {
+                if (t < 0 || t >= m_project.numTracks()) return;
+                auto& clips = m_project.track(t).arrangementClips;
+                if (idx >= clips.size()) return;
+                const midi::MidiClip* oldPtr = clips[idx].midiClip.get();
+                clips[idx].midiClip = std::shared_ptr<midi::MidiClip>(snap->clone());
+                if (m_project.track(t).arrangementActive)
+                    syncArrangementClipsToEngine(t);
+                if (m_pianoRoll && m_pianoRoll->clip() == oldPtr)
+                    m_pianoRoll->refreshClipPointer(clips[idx].midiClip.get());
+                markDirty();
+            };
+            m_undoManager.push({
+                description,
+                [apply, before]() { apply(before); },
+                [apply, after]()  { apply(after); }
+            });
+            markDirty();
+            return;
+        }
+    }
+}
+
 void SDLCALL App::onOpenFolderResult(void* userdata, const char* const* filelist, int /*filter*/) {
     auto* app = static_cast<App*>(userdata);
     if (!filelist || !filelist[0]) return;

@@ -551,3 +551,28 @@ TEST(AudioEngineResample, CapturesPostFxAudioFromSourceTrack) {
     EXPECT_GT(peakL, 0.4f) << "Resampled left channel should capture Track 0 post-FX output";
     EXPECT_GT(peakR, 0.4f) << "Resampled right channel should capture Track 0 post-FX output";
 }
+
+TEST(AudioEngineLaunchSync, QuantizedClipLaunchFromStoppedStartsOnBarOne) {
+    AudioEngine engine;
+    // Pump while stopped so ClipEngine's m_lastQuantizeCheck is stamped to 0
+    // (the exact state after loading a project or pressing Stop).
+    engine.pumpInputForTest(nullptr, 256);
+    ASSERT_FALSE(engine.transport().isPlaying());
+
+    auto buf = std::make_shared<AudioBuffer>(2, 48000);
+    for (int i = 0; i < 48000; ++i) {
+        buf->sample(0, i) = 0.5f;
+        buf->sample(1, i) = 0.5f;
+    }
+    Clip clip;
+    clip.buffer = buf;
+    clip.loopEnd = 48000;
+
+    // Launch Track 1 with default NextBar quantize while transport is stopped.
+    engine.sendCommand(LaunchClipMsg{1, 0, &clip, QuantizeMode::NextBar});
+    engine.pumpInputForTest(nullptr, 256);
+
+    EXPECT_TRUE(engine.transport().isPlaying());
+    EXPECT_TRUE(engine.clipEngine().isTrackPlaying(1))
+        << "Quantized clip launched from stopped transport must start on bar 1, not bar 2";
+}

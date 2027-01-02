@@ -14,10 +14,22 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 APPS_DIR="$HOME/.local/share/applications"
 ICON_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
 
+# Resolve the YAWN executable to put in Exec=.
+# Priority: explicit argument > YAWN on PATH > local build/bin/YAWN > fallback "YAWN".
+if [ -n "$1" ]; then
+    EXEC_BIN="$1"
+elif command -v YAWN >/dev/null 2>&1; then
+    EXEC_BIN="YAWN"
+elif [ -x "$REPO_ROOT/build/bin/YAWN" ]; then
+    EXEC_BIN="$REPO_ROOT/build/bin/YAWN"
+else
+    EXEC_BIN="YAWN"
+fi
+
 mkdir -p "$APPS_DIR" "$ICON_DIR"
 
-echo "Installing desktop entry  → $APPS_DIR/com.yawn.daw.desktop"
-cp -f "$SCRIPT_DIR/com.yawn.daw.desktop" "$APPS_DIR/com.yawn.daw.desktop"
+echo "Installing desktop entry  → $APPS_DIR/com.yawn.daw.desktop (Exec=$EXEC_BIN)"
+sed "s|^Exec=.*|Exec=$EXEC_BIN|" "$SCRIPT_DIR/com.yawn.daw.desktop" > "$APPS_DIR/com.yawn.daw.desktop"
 
 echo "Installing icon           → $ICON_DIR/com.yawn.daw.png"
 cp -f "$REPO_ROOT/assets/icon.png" "$ICON_DIR/com.yawn.daw.png"
